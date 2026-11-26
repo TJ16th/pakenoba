@@ -448,7 +448,6 @@
 # pakenoba-app/src/app/typing.rs
 	Your text	テキスト
 	(font)	（フォント）
-	Fonts used in this project	この案件で使っているフォント
 	Text size (height of one full-width character)	文字の大きさ（全角 1 文字の高さ）
 	Color	色
 	Text color	文字の色
@@ -1546,3 +1545,14 @@ blend	Color	カラー
 	Asks GitHub whether a newer version of PAKENOBA has been released. Nothing about you or your work is sent	新しい版のパケノバが出ているかを、GitHub に確かめます。あなたや作品についての情報は送りません
 	Check for updates at start	起動したときにアップデートを確かめる
 	Check for updates…	アップデートを確かめる…
+	Fix the lighting to the box	照明を箱に固定
+	Off: the lighting follows your view, so the side you look at is always lit the same way. On: the lighting stays with the box, so turning around it shows the darker sides.	オフ: 照明が視点に付いてくるので、見ている面がいつも同じように照らされます。オン: 照明が箱といっしょに止まり、回り込むと暗い面が見えます。
+	Search fonts	フォントを探す
+	No font matches	合うフォントがありません
+	Fonts used in this project first	この案件で使っているフォント（●）を先に
+	Font style (weight and slant)	フォントのスタイル（太さと斜体）
+	Style	スタイル
+	All	すべて
+	Japanese	和文
+	Latin	欧文
+	"style" is a font style name	「style」はフォントのスタイルの名前です

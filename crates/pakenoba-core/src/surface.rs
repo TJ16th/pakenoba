@@ -208,6 +208,7 @@ pub fn on_edge(origin: P2, dir: P2, sign: f32, lines: &[[P2; 2]]) -> Vec<(f32, f
 }
 
 /// あるパネルから隣のパネルへの、つながり。
+#[derive(Clone)]
 struct Link {
     to: usize,
     /// こちらのパネルの座標を、隣のパネルの座標へ写す。折り線なら何もしない。
@@ -218,6 +219,7 @@ struct Link {
 }
 
 /// 柄がたどれる、面のつながり（折り線と合わせ目）。
+#[derive(Clone)]
 pub struct Surface {
     links: Vec<Vec<Link>>,
     pub seams: Vec<Seam>,

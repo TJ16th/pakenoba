@@ -180,11 +180,14 @@ pub(crate) struct Lighting {
     pub turn: f32,
     /// 明るさ（段。+1 で 2 倍）。
     pub exposure: f32,
+    /// 照明を箱に固定する（偽なら、照明は視点に付いてくる）。
+    #[serde(skip_serializing_if = "is_false")]
+    pub fixed_to_box: bool,
 }
 
 impl Default for Lighting {
     fn default() -> Self {
-        Lighting { environment: "studio_soft".to_owned(), turn: 0.0, exposure: 0.0 }
+        Lighting { environment: "studio_soft".to_owned(), turn: 0.0, exposure: 0.0, fixed_to_box: false }
     }
 }
 

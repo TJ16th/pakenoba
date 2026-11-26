@@ -14,32 +14,127 @@ use pakenoba_core::template::P2;
 
 use super::App;
 use crate::paint::{Picture, Placed};
+use crate::text::Fonts;
 
 /// 新しく置く文字の、はじめの言葉。
 const FIRST_WORDS: &str = "Your text";
 
 /// はじめの書式（フォントは、見つかったものを入れる）。
 pub(super) fn default_style() -> TextSpec {
-    TextSpec { text: String::new(), font: String::new(), size: 8.0, color: [20, 20, 20], align: TextAlign::Left, spacing: 0.0, leading: 1.5 }
+    TextSpec { text: String::new(), font: String::new(), style: String::new(), size: 8.0, color: [20, 20, 20], align: TextAlign::Left, spacing: 0.0, leading: 1.5 }
 }
 
-/// 書式の操作（フォント、大きさ、色、揃え、字間、行送り）。変えたら真。
-fn style_controls(ui: &mut egui::Ui, spec: &mut TextSpec, families: &[String], used: &[String], compact: bool) -> bool {
+/// フォントの一覧の 1 行の高さ。
+const FONT_ROW: f32 = 26.0;
+
+/// フォントを選ぶ。一覧の上に名前の検索、各行に名前と、そのフォントで描いた見本。
+/// この案件で使っているフォントを先に並べる。選んだら真。
+fn font_picker(ui: &mut egui::Ui, spec: &mut TextSpec, fonts: &mut Fonts, used: &[String], compact: bool) -> bool {
     let mut changed = false;
+    let id = ui.make_persistent_id(if compact { "text-font-bar" } else { "text-font" });
     let font_label = if spec.font.is_empty() { t!("(font)").to_owned() } else { spec.font.clone() };
-    egui::ComboBox::from_id_salt(if compact { "text-font-bar" } else { "text-font" }).width(if compact { 170.0 } else { 200.0 }).height(360.0).selected_text(font_label).show_ui(ui, |ui| {
-        // この案件で使っているフォントを先に、そのあとに、入っているすべてのフォント。
-        if !used.is_empty() {
-            ui.weak(t!("Fonts used in this project"));
-            for name in used {
-                changed |= ui.selectable_value(&mut spec.font, name.clone(), name).changed();
+    egui::ComboBox::from_id_salt(id).width(if compact { 170.0 } else { 200.0 }).height(420.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).selected_text(font_label).show_ui(ui, |ui| {
+        ui.set_min_width(300.0);
+        let query_id = id.with("query");
+        let mut query: String = ui.data_mut(|d| d.get_temp(query_id)).unwrap_or_default();
+        let search = ui.add(egui::TextEdit::singleline(&mut query).hint_text(t!("Search fonts")).desired_width(f32::INFINITY));
+        if search.changed() {
+            ui.data_mut(|d| d.insert_temp(query_id, query.clone()));
+        }
+        if !search.has_focus() && query.is_empty() {
+            search.request_focus();
+        }
+        // 絞り込み: すべて、和文、欧文。
+        let kind_id = id.with("kind");
+        let mut kind: u8 = ui.data_mut(|d| d.get_temp(kind_id)).unwrap_or(0);
+        ui.horizontal(|ui| {
+            for (k, label) in [(0u8, t!("All")), (1, t!("Japanese")), (2, t!("Latin"))] {
+                if ui.selectable_label(kind == k, label).clicked() {
+                    kind = k;
+                    ui.data_mut(|d| d.insert_temp(kind_id, kind));
+                }
             }
-            ui.separator();
+        });
+        let needle = query.to_lowercase();
+        let all: Vec<(String, bool)> = used.iter().map(|n| (n.clone(), true)).chain(fonts.families().iter().map(|n| (n.clone(), false))).collect();
+        let mut rows: Vec<(String, bool)> = Vec::new();
+        for (name, in_project) in all {
+            let kind_ok = match kind {
+                1 => fonts.japanese(&name),
+                2 => !fonts.japanese(&name),
+                _ => true,
+            };
+            if kind_ok && (needle.is_empty() || name.to_lowercase().contains(&needle)) {
+                rows.push((name, in_project));
+            }
         }
-        for name in families {
-            changed |= ui.selectable_value(&mut spec.font, name.clone(), name).changed();
+        if rows.is_empty() {
+            ui.weak(t!("No font matches"));
+            return;
         }
+        if !used.is_empty() && needle.is_empty() {
+            ui.weak(t!("Fonts used in this project first"));
+        }
+        let mut budget = 6;
+        egui::ScrollArea::vertical().max_height(360.0).auto_shrink([false, true]).show_rows(ui, FONT_ROW, rows.len(), |ui, range| {
+            for (name, in_project) in &rows[range] {
+                let selected = spec.font == *name;
+                let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), FONT_ROW), egui::Sense::click());
+                let visuals = ui.style().interact_selectable(&response, selected);
+                if selected || response.hovered() {
+                    ui.painter().rect_filled(rect, 3.0, visuals.weak_bg_fill);
+                }
+                let label = if *in_project { format!("● {name}") } else { name.clone() };
+                let text_rect = rect.shrink2(egui::vec2(6.0, 0.0));
+                ui.painter().with_clip_rect(text_rect.with_max_x(text_rect.max.x - 110.0)).text(text_rect.left_center(), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(13.0), visuals.text_color());
+                if let Some(texture) = fonts.sample(ui.ctx(), name, &mut budget) {
+                    let size = texture.size_vec2();
+                    let h = (FONT_ROW - 8.0).min(size.y);
+                    let w = (size.x * h / size.y.max(1.0)).min(104.0);
+                    let at = egui::Rect::from_min_size(egui::pos2(rect.max.x - 6.0 - w, rect.center().y - h * 0.5), egui::vec2(w, h));
+                    ui.painter().image(texture.id(), at, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(w / (size.x * h / size.y.max(1.0)), 1.0)), visuals.text_color());
+                }
+                if response.clicked() && !selected {
+                    spec.font = name.clone();
+                    spec.style.clear();
+                    changed = true;
+                    ui.close();
+                }
+            }
+        });
     });
+    changed
+}
+
+/// フォントのスタイル（太さなど）を選ぶ。スタイルが 1 つしかないフォントでは出さない。選んだら真。
+fn style_picker(ui: &mut egui::Ui, spec: &mut TextSpec, fonts: &Fonts, compact: bool) -> bool {
+    let styles = fonts.styles(&spec.font);
+    if styles.len() < 2 {
+        return false;
+    }
+    let mut changed = false;
+    let current = if spec.style.is_empty() { styles.iter().find(|s| s.eq_ignore_ascii_case("Regular")).cloned().unwrap_or_else(|| styles[0].clone()) } else { spec.style.clone() };
+    egui::ComboBox::from_id_salt(if compact { "text-style-bar" } else { "text-style" }).width(if compact { 110.0 } else { 200.0 }).selected_text(current.clone()).show_ui(ui, |ui| {
+        for style in &styles {
+            if ui.selectable_label(*style == current, style).clicked() && *style != current {
+                spec.style = if style.eq_ignore_ascii_case("Regular") { String::new() } else { style.clone() };
+                changed = true;
+            }
+        }
+    })
+    .response
+    .on_hover_text(t!("Font style (weight and slant)"));
+    changed
+}
+
+/// 書式の操作（フォント、スタイル、大きさ、色、揃え、字間、行送り）。変えたら真。
+fn style_controls(ui: &mut egui::Ui, spec: &mut TextSpec, fonts: &mut Fonts, used: &[String], compact: bool) -> bool {
+    let mut changed = font_picker(ui, spec, fonts, used, compact);
+    if !compact {
+        ui.end_row();
+        ui.label(t!("Style"));
+    }
+    changed |= style_picker(ui, spec, fonts, compact);
     if !compact {
         ui.end_row();
         ui.label(t!("Size"));
@@ -154,11 +249,11 @@ impl App {
                 }
             }
             changed |= edit.changed();
-            let families = self.fonts.families().to_vec();
             let used = self.used_fonts();
+            let fonts = &mut self.fonts;
             egui::Grid::new("text-style").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
                 ui.label(t!("Font"));
-                changed |= style_controls(ui, &mut spec, &families, &used, false);
+                changed |= style_controls(ui, &mut spec, fonts, &used, false);
             });
         });
         if art.font_used != art.spec.font {
@@ -189,10 +284,9 @@ impl App {
                 self.text_style.clone()
             }
         };
-        let families = self.fonts.families().to_vec();
         let used = self.used_fonts();
         let earlier = self.snapshot();
-        let changed = style_controls(ui, &mut spec, &families, &used, true);
+        let changed = style_controls(ui, &mut spec, &mut self.fonts, &used, true);
         ui.separator();
         ui.weak(if target.is_some() { t!("Format of the selected text") } else { t!("Click the box or the dieline to place text there") });
         if changed {

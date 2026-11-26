@@ -236,6 +236,8 @@ pub struct TextSpec {
     pub text: String,
     /// フォントの名前（ファミリー名）。開いた PC にないときは、アプリが別のフォントで描く。
     pub font: String,
+    /// フォントのスタイル（Bold、W6 など、ファミリーの中の 1 つ）。空なら、ふつうの太さ。
+    pub style: String,
     /// 文字の大きさ（mm。全角 1 文字の高さ）。
     pub size: f32,
     /// 色（sRGB）。
@@ -1451,6 +1453,9 @@ fn normal_stroke() -> f64 {
 struct TextEntry {
     text: String,
     font: String,
+    /// フォントのスタイル。ふつうの太さなら書かない。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    style: String,
     /// 文字の大きさ（mm）。
     size: f64,
     /// 色（`#rrggbb`）。
@@ -1621,7 +1626,7 @@ impl Project {
                         Source::Text(spec) => (
                             None,
                             None,
-                            Some(TextEntry { text: spec.text.clone(), font: spec.font.clone(), size: tidy(spec.size), color: hex(spec.color), align: spec.align.name().to_owned(), spacing: tidy(spec.spacing), leading: tidy(spec.leading) }),
+                            Some(TextEntry { text: spec.text.clone(), font: spec.font.clone(), style: spec.style.clone(), size: tidy(spec.size), color: hex(spec.color), align: spec.align.name().to_owned(), spacing: tidy(spec.spacing), leading: tidy(spec.leading) }),
                             None,
                         ),
                         Source::Shape(spec) => {
@@ -2071,6 +2076,7 @@ fn from_v1<R: Read + Seek>(table: toml::Table, zip: &mut ZipArchive<R>) -> Resul
                 Source::Text(TextSpec {
                     text: text.text.clone(),
                     font: text.font.clone(),
+                    style: text.style.clone(),
                     size: clamp(text.size, &TEXT_SIZE, t!("Size"), &mut problems).unwrap_or(10.0),
                     color,
                     align,
@@ -2320,6 +2326,7 @@ mod tests {
                     4 => Source::Text(TextSpec {
                         text: format!("新発売\n{panel} 番の \"文字\" = 'テスト'"),
                         font: "Noto Sans CJK JP".to_owned(),
+                        style: if panel % 2 == 0 { String::new() } else { "Bold".to_owned() },
                         size: 4.0 + k * 0.7,
                         color: [k as u8 * 9, 200, 17],
                         align: [TextAlign::Left, TextAlign::Center, TextAlign::Right][panel % 3],

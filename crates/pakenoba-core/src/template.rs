@@ -20,6 +20,7 @@ pub use library::{PillowSize, TuckFlaps, pillow_straight_height};
 pub type P2 = [f32; 2];
 
 /// 親パネルとのつながり（折り線）。
+#[derive(Clone)]
 pub struct Hinge {
     pub parent: usize,
     /// 折り線の両端（展開図上）。
@@ -115,6 +116,7 @@ impl Hinge {
 }
 
 /// パネルの丸め。折り線に平行な線を保ったまま、折り線から離れるほど巻いていく。
+#[derive(Clone)]
 pub struct Bend {
     /// 丸めきったときの曲がり具合（半径の逆数、1/mm）。正が内側へ巻く向き。
     pub curvature: f32,
@@ -131,6 +133,7 @@ pub struct Bend {
 ///
 /// 親が円筒に丸まると、折り線は立体の中で 1 枚の平面に乗る曲線になる。
 /// 折った先の面は、親の面をそのまま延ばしたものを、その平面で鏡に映した形になる（これも伸び縮みしない曲げ方）。
+#[derive(Clone)]
 pub struct CurvedFold {
     pub parent: usize,
     /// 折り線上の 3 点（両端と中央）。この 3 点が乗る平面で映す。
@@ -143,6 +146,7 @@ pub struct CurvedFold {
 }
 
 /// 紙の一区画。輪郭は凸多角形で、反時計回り。
+#[derive(Clone)]
 pub struct Panel {
     pub name: &'static str,
     pub outline: Vec<P2>,
@@ -214,6 +218,7 @@ impl Panel {
 }
 
 /// 型紙。パネルは親が子より先に並ぶ。
+#[derive(Clone)]
 pub struct Template {
     pub panels: Vec<Panel>,
     pub thickness: f32,

@@ -607,7 +607,7 @@ impl App {
         });
 
         let proj = projection(ortho, fov, aspect, dist, radius);
-        let look = self.look(self.yaw);
+        let look = self.look(self.yaw, self.pitch);
 
         // 抜き穴を、絵柄の座標（0〜1）に直して渡す。
         let (sheet_w, sheet_h) = (self.template.max[0] - self.template.min[0], self.template.max[1] - self.template.min[1]);

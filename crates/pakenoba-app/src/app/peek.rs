@@ -751,7 +751,7 @@ impl App {
         let ppp = ui.ctx().pixels_per_point();
         let size = [(rect.width() * ppp).round().max(2.0) as u32, (rect.height() * ppp).round().max(2.0) as u32];
         let holes = self.holes();
-        let look = self.look(self.yaw);
+        let look = self.look(self.yaw, self.pitch);
         self.sync_environment(ui.ctx(), rs);
         let renderer = self.renderer.get_or_insert_with(|| BoxRenderer::new(rs));
         if let Some(id) = renderer.render(rs, size, &mesh, view_proj, &look, holes) {

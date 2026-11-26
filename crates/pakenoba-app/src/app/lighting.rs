@@ -33,10 +33,13 @@ impl EnvState {
 
 impl App {
     /// 描くときの、素材と照らし方。`yaw` は視点の左右の向き（景色は視点といっしょに回る）。
-    pub(super) fn look(&self, yaw: f32) -> Look {
+    /// 照明が視点に付いてくる（既定）ときは、箱をどう回しても、見ている面が同じように照らされる。
+    /// 「照明を箱に固定」にすると、景色は箱といっしょに止まり、回り込むと裏の暗い面が見える。
+    pub(super) fn look(&self, yaw: f32, pitch: f32) -> Look {
         let l = &self.settings.lighting;
         let t = &self.template;
-        Look { material: self.material, turn: yaw + l.turn.to_radians(), exposure: 2f32.powf(l.exposure), sheet: [t.max[0] - t.min[0], t.max[1] - t.min[1]] }
+        let (yaw, pitch) = if l.fixed_to_box { (0.0, 0.0) } else { (yaw, pitch) };
+        Look { material: self.material, turn: yaw + l.turn.to_radians(), tilt: pitch, exposure: 2f32.powf(l.exposure), sheet: [t.max[0] - t.min[0], t.max[1] - t.min[1]] }
     }
 
     /// 選んだ景色を用意し、できていたら GPU へ送る。描く前に毎回呼ぶ。
@@ -112,6 +115,8 @@ impl App {
             save_now |= r.drag_stopped() || (r.changed() && !r.dragged());
             ui.end_row();
         });
+        let r = ui.checkbox(&mut self.settings.lighting.fixed_to_box, t!("Fix the lighting to the box")).on_hover_text(t!("Off: the lighting follows your view, so the side you look at is always lit the same way. On: the lighting stays with the box, so turning around it shows the darker sides."));
+        save_now |= r.changed();
         if ui.button(t!("Reset turn and brightness")).clicked() {
             (self.settings.lighting.turn, self.settings.lighting.exposure) = (0.0, 0.0);
             save_now = true;

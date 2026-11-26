@@ -21,6 +21,7 @@ mod panels;
 mod samples;
 mod recovery;
 mod select;
+mod sharp;
 pub(crate) mod settings;
 mod typing;
 mod shapes;
@@ -720,6 +721,8 @@ struct App {
     back_tex_dirty: bool,
     /// 裏の画像を作り直す。型紙やガイド線の表示が変わったときと、裏の柄が変わったとき。
     back_dirty: bool,
+    /// 画面の絵を、細かく描き直すのを待っている（動かし終わってから、少し待って描く）。
+    sharp: sharp::SharpState,
     /// いまの裏の画像に、柄が描いてあるか。
     back_has_decals: bool,
     fold: f32,
@@ -890,6 +893,7 @@ impl App {
             back_tex: None,
             back_tex_dirty: true,
             back_dirty: true,
+            sharp: sharp::SharpState::default(),
             back_has_decals: false,
             fold: initial.fold.clamp(0.0, 1.0),
             animate_to: None,
@@ -1390,6 +1394,7 @@ impl App {
             }
             self.art_dirty = false;
             self.front_tex_dirty = true;
+            self.sharp.changed();
             // 裏は、裏に柄があるとき（と、なくなった直後）だけ作り直す。表の柄を動かす間の負荷を増やさない。
             let has_back = decals.iter().any(|decal| decal.back);
             if has_back || self.back_has_decals {
@@ -1412,6 +1417,7 @@ impl App {
             self.back_has_decals = decals.iter().any(|decal| decal.back);
             self.back_dirty = false;
             self.back_tex_dirty = true;
+            self.sharp.changed();
         }
         // 展開図の表示の画像は、その表示を出しているときだけ作る（柄を動かす間の負荷を抑える）。
         if shown.front && self.front_tex_dirty {
@@ -1422,6 +1428,12 @@ impl App {
             self.back_tex = Some(views::texture(ctx, "sheet-back", self.sheet.w, self.sheet.h, &self.back_rgba));
             self.back_tex_dirty = false;
         }
+        // 手を止めたら、細かい絵に描き直す（動かしている間は、軽い細かさのまま）。別のスレッドで描く。
+        if self.preview.is_none() && self.sharp.due(ctx) {
+            let job = self.start_sharp(decals, marks);
+            self.sharp.job = job;
+        }
+        self.finish_sharp(ctx, rs);
     }
 
     /// 工程を移ったら、視点を、その工程のものに切り替える。

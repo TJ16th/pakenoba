@@ -35,7 +35,7 @@ struct Globals {
     paper_front: vec4<f32>,
     paper_back: vec4<f32>,
     paper_edge: vec4<f32>,
-    // コート: 強さ、粗さ、色の深まり（グロス PP で色が濃く見える）、使わない。
+    // コート: 強さ、粗さ、色の深まり（グロス PP で色が濃く見える）。w は景色の上下の傾け（ラジアン）。
     coat: vec4<f32>,
     // 紙のきめ: 繊維の大きさ（mm）、表と裏の凹凸の高さ（mm）、色のむら。
     grain: vec4<f32>,
@@ -80,11 +80,14 @@ fn vs_main(@location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>, @locatio
     return out;
 }
 
-// 箱の座標の向きを、景色の座標へ（視点といっしょに、上下の軸のまわりに回す）。
+// 箱の座標の向きを、景色の座標へ。視点といっしょに、上下の軸のまわりに回し（左右の向き）、横の軸のまわりに傾ける（上下の向き）。
 fn to_env(d: vec3<f32>) -> vec3<f32> {
     let c = globals.env.x;
     let s = globals.env.y;
-    return vec3<f32>(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
+    let e = vec3<f32>(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
+    let ct = cos(globals.coat.w);
+    let st = sin(globals.coat.w);
+    return vec3<f32>(e.x, ct * e.y - st * e.z, st * e.y + ct * e.z);
 }
 
 // 景色の、向き d から来る光。粗さに合わせて、ぼかした段階から引く。
@@ -386,6 +389,8 @@ pub struct Look {
     pub material: Material,
     /// 景色の回し（ラジアン）。視点の左右の向きに、使う人が決めた回しを足したもの。
     pub turn: f32,
+    /// 景色の上下の傾け（ラジアン）。照明が視点に付いてくるときは、視点の上下の向き。
+    pub tilt: f32,
     /// 明るさの倍率。
     pub exposure: f32,
     /// 展開図の大きさ（mm）。紙のきめの大きさを mm で合わせるため。
@@ -781,7 +786,11 @@ impl BoxRenderer {
             paper_front,
             paper_back,
             paper_edge,
-            coat: coat_values(look.material.coat),
+            coat: {
+                let mut coat = coat_values(look.material.coat);
+                coat[3] = look.tilt;
+                coat
+            },
             grain,
             sheet: [look.sheet[0].max(1.0), look.sheet[1].max(1.0), flute[0], flute[1]],
             foils: foil_values(),

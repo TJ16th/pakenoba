@@ -43,7 +43,7 @@ pub(super) fn text_json(spec: &TextSpec) -> Value {
         TextAlign::Center => "center",
         TextAlign::Right => "right",
     };
-    json!({ "text": spec.text, "font": spec.font, "size": spec.size, "color": hex(spec.color), "align": align, "spacing": spec.spacing, "leading": spec.leading })
+    json!({ "text": spec.text, "font": spec.font, "style": spec.style, "size": spec.size, "color": hex(spec.color), "align": align, "spacing": spec.spacing, "leading": spec.leading })
 }
 
 /// 図形を JSON に。
@@ -58,6 +58,11 @@ fn merge_text(mut spec: TextSpec, args: &Value) -> Result<TextSpec, String> {
     }
     if let Some(font) = args.get("font") {
         spec.font = font.as_str().ok_or_else(|| t!("\"font\" is a font name").to_owned())?.to_owned();
+        // フォントを替えたら、スタイルはふつうに戻す（書いてあれば、下で入れる）。
+        spec.style.clear();
+    }
+    if let Some(style) = args.get("style") {
+        spec.style = style.as_str().ok_or_else(|| t!("\"style\" is a font style name").to_owned())?.to_owned();
     }
     if let Some(size) = number(args, "size")? {
         spec.size = size.clamp(0.5, 500.0);

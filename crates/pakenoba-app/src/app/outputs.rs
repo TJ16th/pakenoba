@@ -226,7 +226,7 @@ impl App {
         let (view_aspect, zoom) = if frame { (aspect, 1.25) } else { (self.solid_aspect, self.zoom) };
         let view_proj = camera(&fit, aspect, view_aspect, yaw, self.pitch, zoom, self.ortho);
         let holes = self.holes();
-        let look = self.look(yaw);
+        let look = self.look(yaw, self.pitch);
         self.renderer.get_or_insert_with(|| BoxRenderer::new(rs)).capture(rs, size, &mesh, view_proj, &look, holes, background)
     }
 

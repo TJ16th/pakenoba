@@ -8,7 +8,10 @@
 //! 多いため）。開いた PC に同じフォントがなければ、別のフォントで描き、そう知らせる。
 
 use pakenoba_i18n::t;
+use std::collections::HashMap;
 use std::sync::Arc;
+
+use eframe::egui;
 
 use pakenoba_core::project::{TextAlign, TextSpec};
 use vectorcraft_doc::text::{CharStyle, Justify};
@@ -46,7 +49,15 @@ pub struct TextArt {
 #[derive(Default)]
 pub struct Fonts {
     names: Vec<String>,
+    /// フォントの一覧に出す見本の絵（描けなかったものは None）。
+    samples: HashMap<String, Option<egui::TextureHandle>>,
+    /// 和文の字を持つフォントか（覚えておく）。
+    japanese: HashMap<String, bool>,
 }
+
+/// フォントの一覧の見本の言葉（和文のフォントと、それ以外）。
+const SAMPLE_JA: &str = "Aa あア亜";
+const SAMPLE: &str = "Aa Bb 123";
 
 impl Fonts {
     fn db(&self) -> &'static FontDb {
@@ -63,6 +74,42 @@ impl Fonts {
 
     fn has(&self, name: &str) -> bool {
         !name.is_empty() && self.db().has_family(name)
+    }
+
+    /// 和文の字を持つフォントか（フォントのファイルは読まない。一覧の絞り込みに使う）。
+    pub fn japanese(&mut self, family: &str) -> bool {
+        if let Some(&known) = self.japanese.get(family) {
+            return known;
+        }
+        let known = self.db().family_traits(family).japanese;
+        self.japanese.insert(family.to_owned(), known);
+        known
+    }
+
+    /// フォントのスタイルの名前（Regular、Bold、W6 など）。
+    pub fn styles(&self, family: &str) -> Vec<String> {
+        if family.is_empty() { Vec::new() } else { self.db().styles(family) }
+    }
+
+    /// フォントの一覧に出す、そのフォントで描いた見本。まだなければ、`budget` が残っていれば描く
+    /// （一覧を開いたときに、まとめて描いて止まらないように、1 回の描画で描く数を限る）。
+    pub fn sample(&mut self, ctx: &egui::Context, family: &str, budget: &mut usize) -> Option<egui::TextureHandle> {
+        if let Some(found) = self.samples.get(family) {
+            return found.clone();
+        }
+        if *budget == 0 {
+            ctx.request_repaint();
+            return None;
+        }
+        *budget -= 1;
+        let sample = if self.japanese(family) { SAMPLE_JA } else { SAMPLE };
+        let spec = TextSpec { text: sample.to_owned(), font: family.to_owned(), style: String::new(), size: 4.0, color: [235, 235, 235], align: TextAlign::Left, spacing: 0.0, leading: 1.2 };
+        let texture = self.render_at(&spec, 8.0, 400_000.0).ok().filter(|art| art.font_used == family).map(|art| {
+            let image = egui::ColorImage::from_rgba_unmultiplied([art.w, art.h], &art.rgba);
+            ctx.load_texture(format!("font-sample-{family}"), image, egui::TextureOptions::LINEAR)
+        });
+        self.samples.insert(family.to_owned(), texture.clone());
+        texture
     }
 
     /// 求めたフォントがなかったときに使う、はじめのフォントの名前。
@@ -84,7 +131,8 @@ impl Fonts {
 
         // 文字の部品で組む（単位はポイント）。
         let size_pt = spec.size as f64 * PT_PER_MM;
-        let style = CharStyle { font_family: font_used.clone(), size: size_pt, leading: Some(size_pt * spec.leading as f64), tracking: spec.spacing as f64, ..CharStyle::default() };
+        let font_style = if spec.style.is_empty() || font_used != spec.font { "Regular".to_owned() } else { spec.style.clone() };
+        let style = CharStyle { font_family: font_used.clone(), font_style, size: size_pt, leading: Some(size_pt * spec.leading as f64), tracking: spec.spacing as f64, ..CharStyle::default() };
         let mut object = TextObject::point(Point::ZERO, &spec.text, style);
         object.para.justify = match spec.align {
             TextAlign::Left => Justify::Left,
@@ -152,7 +200,7 @@ mod tests {
     use super::*;
 
     fn spec(text: &str) -> TextSpec {
-        TextSpec { text: text.to_owned(), font: "ないフォント".to_owned(), size: 10.0, color: [200, 30, 40], align: TextAlign::Left, spacing: 0.0, leading: 1.5 }
+        TextSpec { text: text.to_owned(), font: "ないフォント".to_owned(), style: String::new(), size: 10.0, color: [200, 30, 40], align: TextAlign::Left, spacing: 0.0, leading: 1.5 }
     }
 
     #[test]
