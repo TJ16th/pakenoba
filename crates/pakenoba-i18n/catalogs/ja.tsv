@@ -490,7 +490,6 @@
 	Shape	図形
 # pakenoba-app/src/text.rs
 	No usable font was found	使えるフォントが見つかりません
-	Could not read the font	フォントを読めませんでした
 	The text is too large	文字が大きすぎます
 # pakenoba-app/src/vector.rs
 	Reading the SVG stopped partway	SVG を読む途中で止まりました

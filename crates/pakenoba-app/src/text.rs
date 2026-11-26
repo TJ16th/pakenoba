@@ -1,18 +1,20 @@
 //! 文字の柄。文字と書式（`TextSpec`）から、柄の絵（RGBA）を描く。
 //!
-//! フォントは、OS に入っているものを使う（fontique で探し、skrifa で読み、vello_cpu で描く。どれも egui が使っている部品）。
-//! 案件にはフォントのファイルを入れない（フォントの使用許諾で、配れないものが多いため）。開いた PC に同じフォントがなければ、
-//! 別のフォントで描き、そう知らせる。字形の組み合わせ（カーニング、合字）はしない。1 文字ずつ、送り幅で並べる。
+//! 文字の並べ方は、VectorCraft の文字の部品（`vectorcraft-text`）に任せる。字形の組み合わせ（カーニング、合字、
+//! 文字の組み合わせが要る文字）、足りない字のほかのフォントからの補い、字形の輪郭まで、部品が出す。パケノバは、
+//! 出てきた字形の輪郭を、vello_cpu で絵に塗る。
+//!
+//! フォントは、OS に入っているものを使う。案件にはフォントのファイルを入れない（フォントの使用許諾で、配れないものが
+//! 多いため）。開いた PC に同じフォントがなければ、別のフォントで描き、そう知らせる。
 
 use pakenoba_i18n::t;
-use std::collections::HashMap;
 use std::sync::Arc;
 
-use fontique::{Collection, CollectionOptions, SourceCache};
 use pakenoba_core::project::{TextAlign, TextSpec};
-use skrifa::instance::{LocationRef, Size};
-use skrifa::{FontRef, MetadataProvider};
-use vello_cpu::{Glyph, Pixmap, RenderContext, Resources, color, peniko};
+use vectorcraft_doc::text::{CharStyle, Justify};
+use vectorcraft_text::{FontDb, TextObject};
+use vello_cpu::kurbo::{Affine, BezPath, Point, Rect, Shape};
+use vello_cpu::{Pixmap, RenderContext, Resources, color};
 
 /// 文字を描くときの細かさ（1 mm あたりの画素）。約 300 dpi。
 const TEXT_PX_PER_MM: f32 = 12.0;
@@ -22,8 +24,10 @@ const MAX_PIXELS: f32 = 24_000_000.0;
 pub const EXPORT_MAX_PIXELS: f32 = 96_000_000.0;
 /// 画面用の文字の細かさ（1 mm あたりの画素）。これより細かく書き出すときは、描き直す。
 pub const SCREEN_TEXT_PPM: f32 = TEXT_PX_PER_MM;
-/// 求めたフォントにない文字を探す、ほかのフォント（ある順に使う）。
+/// 求めたフォントがないときに使う、ほかのフォント（ある順に使う）。
 const FALLBACK: [&str; 12] = ["Yu Gothic UI", "Yu Gothic", "Meiryo", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP", "Noto Sans JP", "Source Han Sans JP", "Noto Sans", "DejaVu Sans", "Arial", "Liberation Sans"];
+/// 1 mm は何ポイントか（文字の部品はポイントで組む）。
+const PT_PER_MM: f64 = 72.0 / 25.4;
 
 /// 描いた文字の絵。
 pub struct TextArt {
@@ -38,65 +42,35 @@ pub struct TextArt {
     pub size_mm: [f32; 2],
 }
 
-/// 読み込んだフォント 1 つ。
-#[derive(Clone)]
-struct Face {
-    data: peniko::FontData,
-    bytes: Arc<Vec<u8>>,
-    index: u32,
-}
-
-impl Face {
-    fn font(&self) -> Option<FontRef<'_>> {
-        FontRef::from_index(&self.bytes, self.index).ok()
-    }
-}
-
-/// OS のフォント。はじめて使うときに探す（起動を遅くしないため）。
+/// OS のフォント。フォントの一覧は、はじめて使うときに作る（起動を遅くしないため）。
 #[derive(Default)]
 pub struct Fonts {
-    found: Option<(Collection, SourceCache)>,
     names: Vec<String>,
-    faces: HashMap<String, Option<Face>>,
 }
 
 impl Fonts {
-    fn found(&mut self) -> &mut (Collection, SourceCache) {
-        self.found.get_or_insert_with(|| (Collection::new(CollectionOptions { shared: false, system_fonts: true }), SourceCache::default()))
+    fn db(&self) -> &'static FontDb {
+        FontDb::global()
     }
 
     /// 入っているフォントの名前（名前順）。
     pub fn families(&mut self) -> &[String] {
         if self.names.is_empty() {
-            let (collection, _) = self.found();
-            let mut names: Vec<String> = collection.family_names().map(str::to_owned).collect();
-            names.sort_by_key(|n| n.to_lowercase());
-            names.dedup();
-            self.names = names;
+            self.names = self.db().families();
         }
         &self.names
     }
 
-    /// その名前のフォントを読む（ふつうの太さ、立体）。なければ None。
-    fn face(&mut self, name: &str) -> Option<Face> {
-        if let Some(face) = self.faces.get(name) {
-            return face.clone();
-        }
-        let (collection, cache) = self.found();
-        let face = collection.family_by_name(name).and_then(|family| {
-            let info = family.match_font(fontique::FontWidth::NORMAL, fontique::FontStyle::Normal, fontique::FontWeight::NORMAL, true).or_else(|| family.default_font())?.clone();
-            let blob = info.load(Some(cache))?;
-            let bytes = Arc::new(blob.data().to_vec());
-            let data = peniko::FontData::new(peniko::Blob::new(bytes.clone()), info.index());
-            Some(Face { data, bytes, index: info.index() })
-        });
-        self.faces.insert(name.to_owned(), face.clone());
-        face
+    fn has(&self, name: &str) -> bool {
+        !name.is_empty() && self.db().has_family(name)
     }
 
     /// 求めたフォントがなかったときに使う、はじめのフォントの名前。
     pub fn default_family(&mut self) -> Option<String> {
-        FALLBACK.iter().map(|s| s.to_string()).chain(self.families().first().cloned()).find(|name| self.face(name).is_some())
+        if let Some(name) = FALLBACK.iter().find(|name| self.has(name)) {
+            return Some(name.to_string());
+        }
+        self.families().first().cloned()
     }
 
     /// 文字を描く。
@@ -106,88 +80,55 @@ impl Fonts {
 
     /// 細かさ（1 mm あたりの画素）を決めて描く（書き出し用）。絵が `max_pixels` を超えるときは、細かさを落とす。
     pub fn render_at(&mut self, spec: &TextSpec, fine: f32, max_pixels: f32) -> Result<TextArt, String> {
-        // 使うフォント: 求めたもの、なければ代わり。足りない文字は、ほかのフォントから探す。
-        let mut chain: Vec<(String, Face)> = Vec::new();
-        for name in std::iter::once(spec.font.clone()).chain(FALLBACK.iter().map(|s| s.to_string())) {
-            if chain.iter().all(|(n, _)| *n != name)
-                && let Some(face) = self.face(&name)
-            {
-                chain.push((name, face));
-            }
-        }
-        if chain.is_empty()
-            && let Some(name) = self.families().first().cloned()
-            && let Some(face) = self.face(&name)
-        {
-            chain.push((name, face));
-        }
-        let Some((first_name, first)) = chain.first().cloned() else { return Err(t!("No usable font was found").to_owned()) };
-        let font_used = if self.face(&spec.font).is_some() { spec.font.clone() } else { first_name };
+        let font_used = if self.has(&spec.font) { spec.font.clone() } else { self.default_family().ok_or(t!("No usable font was found"))? };
 
-        let lines: Vec<&str> = spec.text.split('\n').collect();
-        let area = |px_per_mm: f32| {
-            let chars = lines.iter().map(|l| l.chars().count()).max().unwrap_or(1).max(1) as f32;
-            (chars * spec.size * px_per_mm) * (lines.len() as f32 * spec.size * spec.leading.max(1.0) * px_per_mm)
+        // 文字の部品で組む（単位はポイント）。
+        let size_pt = spec.size as f64 * PT_PER_MM;
+        let style = CharStyle { font_family: font_used.clone(), size: size_pt, leading: Some(size_pt * spec.leading as f64), tracking: spec.spacing as f64, ..CharStyle::default() };
+        let mut object = TextObject::point(Point::ZERO, &spec.text, style);
+        object.para.justify = match spec.align {
+            TextAlign::Left => Justify::Left,
+            TextAlign::Center => Justify::Center,
+            TextAlign::Right => Justify::Right,
         };
-        let px_per_mm = if area(fine) > max_pixels { fine * (max_pixels / area(fine)).sqrt() } else { fine };
-        let em = (spec.size * px_per_mm).max(1.0);
-        let first_font = first.font().ok_or(t!("Could not read the font"))?;
-        let metrics = first_font.metrics(Size::new(em), LocationRef::default());
-        let (ascent, descent) = (metrics.ascent.max(em * 0.5), (-metrics.descent).max(0.0));
-        let step = em * spec.leading;
-        let spacing = em * spec.spacing / 1000.0;
+        let laid = vectorcraft_text::layout(self.db(), &object);
 
-        // 1 行ずつ、文字を並べる（どのフォントの、どの字形か、横の位置）。
-        let mut placed: Vec<Vec<(usize, u32, f32)>> = Vec::new();
-        let mut widths = Vec::new();
-        for line in &lines {
-            let mut x = 0.0f32;
-            let mut row = Vec::new();
-            for ch in line.chars() {
-                let found = chain.iter().enumerate().find_map(|(i, (_, face))| {
-                    let font = face.font()?;
-                    let gid = font.charmap().map(ch)?;
-                    let advance = font.glyph_metrics(Size::new(em), LocationRef::default()).advance_width(gid).unwrap_or(em * 0.5);
-                    Some((i, gid.to_u32(), advance))
-                });
-                let (i, gid, advance) = found.unwrap_or((0, 0, em * 0.5));
-                row.push((i, gid, x));
-                x += advance + spacing;
-            }
-            widths.push(if line.is_empty() { 0.0 } else { (x - spacing).max(0.0) });
-            placed.push(row);
+        // 字形の輪郭と、行の高さの合わさった範囲（ポイント）。空の行や空白だけでも、高さは取る。
+        let mut area: Option<Rect> = None;
+        let mut join = |r: Rect| area = Some(area.map_or(r, |a| a.union(r)));
+        for line in &laid.lines {
+            join(Rect::new(line.x0.min(line.x1), line.baseline - line.ascent, line.x0.max(line.x1), line.baseline + line.descent));
         }
-        let pad = (em * 0.08).ceil();
-        let text_w = widths.iter().copied().fold(0.0f32, f32::max).max(em * 0.5);
-        let text_h = ascent + descent + step * (lines.len() as f32 - 1.0);
-        let (w, h) = ((text_w + pad * 2.0).ceil() as usize, (text_h + pad * 2.0).ceil() as usize);
+        let outlines: Vec<&BezPath> = laid.glyphs.iter().map(|g| &g.outline).filter(|o| !o.elements().is_empty()).collect();
+        for outline in &outlines {
+            join(outline.bounding_box());
+        }
+        let area = area.filter(|a| a.width() > 0.0 || a.height() > 0.0).unwrap_or(Rect::new(0.0, -size_pt * 0.88, size_pt * 0.5, size_pt * 0.12));
+        let area = Rect::new(area.x0, area.y0, area.x1.max(area.x0 + size_pt * 0.5), area.y1);
+
+        // 画素の細かさ。大きすぎる絵は、細かさを落とす。
+        let mm = |pt: f64| (pt / PT_PER_MM) as f32;
+        let (w_mm, h_mm) = (mm(area.width()), mm(area.height()));
+        let pad_mm = spec.size * 0.08;
+        let pixels = |ppm: f32| (w_mm + pad_mm * 2.0) * ppm * (h_mm + pad_mm * 2.0) * ppm;
+        let px_per_mm = if pixels(fine) > max_pixels { fine * (max_pixels / pixels(fine)).sqrt() } else { fine };
+        let pad = (pad_mm * px_per_mm).ceil();
+        let (w, h) = (((w_mm * px_per_mm) + pad * 2.0).ceil() as usize, ((h_mm * px_per_mm) + pad * 2.0).ceil() as usize);
         if w == 0 || h == 0 || w > u16::MAX as usize || h > u16::MAX as usize {
             return Err(t!("The text is too large").to_owned());
         }
 
+        // ポイントの座標を、絵の画素へ。
+        let k = px_per_mm as f64 / PT_PER_MM;
+        let place = Affine::translate((pad as f64, pad as f64)) * Affine::scale(k) * Affine::translate((-area.x0, -area.y0));
         let mut ctx = RenderContext::new(w as u16, h as u16);
-        let mut resources = Resources::new();
         ctx.set_paint(color::OpaqueColor::<color::Srgb>::from_rgb8(spec.color[0], spec.color[1], spec.color[2]));
-        for (font_index, (_, face)) in chain.iter().enumerate() {
-            let glyphs: Vec<Glyph> = placed
-                .iter()
-                .enumerate()
-                .flat_map(|(row, glyphs)| {
-                    let shift = match spec.align {
-                        TextAlign::Left => 0.0,
-                        TextAlign::Center => (text_w - widths[row]) * 0.5,
-                        TextAlign::Right => text_w - widths[row],
-                    };
-                    let baseline = pad + ascent + step * row as f32;
-                    glyphs.iter().filter(move |g| g.0 == font_index).map(move |&(_, id, x)| Glyph { id, x: pad + shift + x, y: baseline })
-                })
-                .collect();
-            if !glyphs.is_empty() {
-                ctx.glyph_run(&mut resources, &face.data).font_size(em).hint(false).fill_glyphs(glyphs.into_iter());
-            }
+        ctx.set_transform(place);
+        for outline in outlines {
+            ctx.fill_path(outline);
         }
         let mut pixmap = Pixmap::new(w as u16, h as u16);
-        ctx.render(&mut pixmap, &mut resources);
+        ctx.render(&mut pixmap, &mut Resources::new());
         // 乗算済みを、乗算なしに直す。
         let rgba: Vec<u8> = pixmap
             .data_as_u8_slice()

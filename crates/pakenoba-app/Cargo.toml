@@ -20,9 +20,7 @@ eframe = { version = "0.37", default-features = false, features = ["wgpu", "defa
 bytemuck = { version = "1", features = ["derive"] }
 # 柄にする画像（PNG）の読み込み。
 png = "0.18"
-# 文字の柄。OS のフォントを探し（fontique）、読み（skrifa）、描く（vello_cpu）。どれも egui が使っている部品と同じ版。
-fontique = "0.11.1"
-skrifa = "0.44.0"
+# 文字の柄の字形の輪郭を、絵に塗る（vello_cpu）。egui が使っている部品と同じ版。
 vello_cpu = { version = "0.2.0", default-features = false, features = ["std", "u8_pipeline", "text"] }
 # 書き出し: 箱開けの動画（GIF）と、実寸の型紙（PDF。絵は flate2 で圧縮して入れる）。
 gif = "0.14.2"
@@ -37,6 +35,9 @@ craft-psd = { git = "https://github.com/storytold/craft-libs", rev = "ba25ccd233
 craft-svg = { git = "https://github.com/storytold/craft-libs", rev = "ba25ccd233934d1b2f74e3c0f235168bf5f13ef3", features = ["tree-render"] }
 # 画像のベクター化。VectorCraft の画像トレース（Illustrator の画像トレースにならったもの）を、部品としてそのまま使う。
 vectorcraft-trace = { git = "https://github.com/storytold/vectorcraft", rev = "db9acab4da715945ea12c865e6ec54a5589588c9" }
+# 文字の組版（字形の組み合わせ、和文組版、縦書き、字形の輪郭）。VectorCraft の文字の部品を、trace と同じコミットで使う。同梱フォントは入れない。
+vectorcraft-text = { git = "https://github.com/storytold/vectorcraft", rev = "db9acab4da715945ea12c865e6ec54a5589588c9", default-features = false }
+vectorcraft-doc = { git = "https://github.com/storytold/vectorcraft", rev = "db9acab4da715945ea12c865e6ec54a5589588c9" }
 # アップデートを確かめる（GitHub の Releases）。PhotoCraft と同じ部品。MIT か Apache-2.0。
 craft-update = { git = "https://github.com/storytold/craft-libs", rev = "ba25ccd233934d1b2f74e3c0f235168bf5f13ef3", features = ["egui"] }
 # 色の管理（ICC）。入稿用の PDF の絵を CMYK にする。Rust だけで書かれ、CC0 の CMYK プロファイル（FOGRA39 に合わせたもの）を持つ。
