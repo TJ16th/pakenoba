@@ -14,7 +14,8 @@ use std::sync::Arc;
 use eframe::egui;
 
 use pakenoba_core::project::{TextAlign, TextSpec};
-use vectorcraft_doc::text::{CharStyle, Justify};
+use vectorcraft_doc::geom::shapes::rectangle;
+use vectorcraft_doc::text::{CharStyle, Justify, TextKind};
 use vectorcraft_text::{FontDb, TextObject};
 use vello_cpu::kurbo::{Affine, BezPath, Point, Rect, Shape};
 use vello_cpu::{Pixmap, RenderContext, Resources, color};
@@ -103,7 +104,7 @@ impl Fonts {
         }
         *budget -= 1;
         let sample = if self.japanese(family) { SAMPLE_JA } else { SAMPLE };
-        let spec = TextSpec { text: sample.to_owned(), font: family.to_owned(), style: String::new(), size: 4.0, color: [235, 235, 235], align: TextAlign::Left, spacing: 0.0, leading: 1.2 };
+        let spec = TextSpec { text: sample.to_owned(), font: family.to_owned(), style: String::new(), size: 4.0, color: [235, 235, 235], align: TextAlign::Left, spacing: 0.0, leading: 1.2, width: 0.0, scale: 100.0 };
         let texture = self.render_at(&spec, 8.0, 400_000.0).ok().filter(|art| art.font_used == family).map(|art| {
             let image = egui::ColorImage::from_rgba_unmultiplied([art.w, art.h], &art.rgba);
             ctx.load_texture(format!("font-sample-{family}"), image, egui::TextureOptions::LINEAR)
@@ -132,13 +133,20 @@ impl Fonts {
         // 文字の部品で組む（単位はポイント）。
         let size_pt = spec.size as f64 * PT_PER_MM;
         let font_style = if spec.style.is_empty() || font_used != spec.font { "Regular".to_owned() } else { spec.style.clone() };
-        let style = CharStyle { font_family: font_used.clone(), font_style, size: size_pt, leading: Some(size_pt * spec.leading as f64), tracking: spec.spacing as f64, ..CharStyle::default() };
+        let h_scale = if spec.scale > 0.0 { spec.scale as f64 } else { 100.0 };
+        let style = CharStyle { font_family: font_used.clone(), font_style, size: size_pt, leading: Some(size_pt * spec.leading as f64), tracking: spec.spacing as f64, h_scale, ..CharStyle::default() };
         let mut object = TextObject::point(Point::ZERO, &spec.text, style);
         object.para.justify = match spec.align {
             TextAlign::Left => Justify::Left,
             TextAlign::Center => Justify::Center,
             TextAlign::Right => Justify::Right,
+            TextAlign::Justify => Justify::JustifyLeft,
         };
+        // 折り返す幅があれば、その幅の枠の中に流す（高さは十分にとり、実際の行の高さで切る）。禁則は、部品の標準（強い禁則）。
+        if spec.width > 0.0 {
+            let width_pt = spec.width as f64 * PT_PER_MM;
+            object.kind = TextKind::Area { frame: rectangle(Rect::new(0.0, 0.0, width_pt, 1.0e6)) };
+        }
         let laid = vectorcraft_text::layout(self.db(), &object);
 
         // 字形の輪郭と、行の高さの合わさった範囲（ポイント）。空の行や空白だけでも、高さは取る。
@@ -150,6 +158,11 @@ impl Fonts {
         let outlines: Vec<&BezPath> = laid.glyphs.iter().map(|g| &g.outline).filter(|o| !o.elements().is_empty()).collect();
         for outline in &outlines {
             join(outline.bounding_box());
+        }
+        // 折り返す文字の絵は、枠の幅いっぱいにとる（揃えが枠に対して効き、打ち替えても幅が変わらない）。
+        if spec.width > 0.0 {
+            let width_pt = spec.width as f64 * PT_PER_MM;
+            area = area.map(|a| Rect::new(a.x0.min(0.0), a.y0, a.x1.max(width_pt), a.y1));
         }
         let area = area.filter(|a| a.width() > 0.0 || a.height() > 0.0).unwrap_or(Rect::new(0.0, -size_pt * 0.88, size_pt * 0.5, size_pt * 0.12));
         let area = Rect::new(area.x0, area.y0, area.x1.max(area.x0 + size_pt * 0.5), area.y1);
@@ -200,7 +213,7 @@ mod tests {
     use super::*;
 
     fn spec(text: &str) -> TextSpec {
-        TextSpec { text: text.to_owned(), font: "ないフォント".to_owned(), style: String::new(), size: 10.0, color: [200, 30, 40], align: TextAlign::Left, spacing: 0.0, leading: 1.5 }
+        TextSpec { text: text.to_owned(), font: "ないフォント".to_owned(), style: String::new(), size: 10.0, color: [200, 30, 40], align: TextAlign::Left, spacing: 0.0, leading: 1.5, width: 0.0, scale: 100.0 }
     }
 
     #[test]
@@ -227,5 +240,22 @@ mod tests {
         let col = |art: &TextArt, x: usize| (0..art.h).any(|y| art.rgba[(y * art.w + x) * 4 + 3] > 128);
         let lower_left = (right.h * 2 / 3..right.h).any(|y| (0..right.w / 3).any(|x| right.rgba[(y * right.w + x) * 4 + 3] > 128));
         assert!(!lower_left && col(&right, right.w - right.w / 10), "右揃えになっていない");
+    }
+
+    #[test]
+    fn 幅を決めると_その幅で折り返し_長体にすると行が減る() {
+        let mut fonts = Fonts::default();
+        if fonts.families().is_empty() {
+            eprintln!("フォントがない環境なので、確かめない");
+            return;
+        }
+        let text = "原材料名：小麦粉（国内製造）、砂糖、バター、鶏卵、アーモンド、食塩、香料。保存方法は、直射日光、高温多湿を避けて保存してください。";
+        let wrapped = fonts.render(&TextSpec { width: 40.0, align: TextAlign::Justify, ..spec(text) }).unwrap();
+        // 絵の幅は、折り返す幅（と、まわりのわずかな余白）。
+        assert!((wrapped.size_mm[0] - 40.0).abs() < 3.0, "{:?}", wrapped.size_mm);
+        let one_line = fonts.render(&spec(text)).unwrap();
+        assert!(wrapped.size_mm[1] > one_line.size_mm[1] * 3.0, "折り返して、行が増える: {:?} {:?}", wrapped.size_mm, one_line.size_mm);
+        let condensed = fonts.render(&TextSpec { width: 40.0, scale: 70.0, ..spec(text) }).unwrap();
+        assert!(condensed.size_mm[1] < wrapped.size_mm[1] - 5.0, "長体では 1 行に多く入る: {:?} {:?}", condensed.size_mm, wrapped.size_mm);
     }
 }

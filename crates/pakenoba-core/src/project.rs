@@ -247,6 +247,10 @@ pub struct TextSpec {
     pub spacing: f32,
     /// 行送り（文字の大きさの何倍か）。
     pub leading: f32,
+    /// 折り返す幅（mm）。0 なら折り返さない（打ったとおりの行）。幅があれば、枠の中で折り返し、禁則を効かせる。
+    pub width: f32,
+    /// 文字の幅の比率（%）。100 がふつう、100 より小さいと長体（細長い字）、大きいと平体。
+    pub scale: f32,
 }
 
 /// 文字の揃え。
@@ -256,6 +260,8 @@ pub enum TextAlign {
     Left,
     Center,
     Right,
+    /// 両端揃え（最後の行は左）。折り返す幅があるときに効く。
+    Justify,
 }
 
 impl TextAlign {
@@ -264,6 +270,7 @@ impl TextAlign {
             TextAlign::Left => "left",
             TextAlign::Center => "center",
             TextAlign::Right => "right",
+            TextAlign::Justify => "justify",
         }
     }
 
@@ -272,6 +279,7 @@ impl TextAlign {
             "left" => TextAlign::Left,
             "center" => TextAlign::Center,
             "right" => TextAlign::Right,
+            "justify" => TextAlign::Justify,
             _ => return None,
         })
     }
@@ -281,6 +289,9 @@ impl TextAlign {
 pub const TEXT_SIZE: RangeInclusive<f32> = 0.5..=500.0;
 pub const TEXT_SPACING: RangeInclusive<f32> = -500.0..=2000.0;
 pub const TEXT_LEADING: RangeInclusive<f32> = 0.5..=5.0;
+/// 折り返す幅（mm）と、文字の幅の比率（%）の範囲。
+pub const TEXT_WIDTH: RangeInclusive<f32> = 0.0..=2000.0;
+pub const TEXT_SCALE: RangeInclusive<f32> = 25.0..=400.0;
 
 /// 置いた柄 1 つ。
 #[derive(Clone, Debug, PartialEq)]
@@ -1469,6 +1480,20 @@ struct TextEntry {
     /// 行送り（文字の大きさの何倍か）。
     #[serde(default = "normal_leading")]
     leading: f64,
+    /// 折り返す幅（mm）。折り返さないなら書かない。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    width: f64,
+    /// 文字の幅の比率（%）。100 なら書かない。
+    #[serde(default = "full_scale", skip_serializing_if = "is_full_scale")]
+    scale: f64,
+}
+
+fn full_scale() -> f64 {
+    100.0
+}
+
+fn is_full_scale(value: &f64) -> bool {
+    *value == 100.0
 }
 
 fn left() -> String {
@@ -1626,7 +1651,7 @@ impl Project {
                         Source::Text(spec) => (
                             None,
                             None,
-                            Some(TextEntry { text: spec.text.clone(), font: spec.font.clone(), style: spec.style.clone(), size: tidy(spec.size), color: hex(spec.color), align: spec.align.name().to_owned(), spacing: tidy(spec.spacing), leading: tidy(spec.leading) }),
+                            Some(TextEntry { text: spec.text.clone(), font: spec.font.clone(), style: spec.style.clone(), size: tidy(spec.size), color: hex(spec.color), align: spec.align.name().to_owned(), spacing: tidy(spec.spacing), leading: tidy(spec.leading), width: tidy(spec.width), scale: tidy(spec.scale) }),
                             None,
                         ),
                         Source::Shape(spec) => {
@@ -2082,6 +2107,8 @@ fn from_v1<R: Read + Seek>(table: toml::Table, zip: &mut ZipArchive<R>) -> Resul
                     align,
                     spacing: clamp(text.spacing, &TEXT_SPACING, t!("Tracking"), &mut problems).unwrap_or(0.0),
                     leading: clamp(text.leading, &TEXT_LEADING, t!("Leading"), &mut problems).unwrap_or(1.5),
+                    width: clamp(text.width, &TEXT_WIDTH, t!("Wrap width"), &mut problems).unwrap_or(0.0),
+                    scale: clamp(text.scale, &TEXT_SCALE, t!("Character width"), &mut problems).unwrap_or(100.0),
                 })
             }
             (Some(asset), None) => match kept.get(asset) {
@@ -2332,6 +2359,8 @@ mod tests {
                         align: [TextAlign::Left, TextAlign::Center, TextAlign::Right][panel % 3],
                         spacing: if panel % 2 == 0 { 0.0 } else { -25.5 },
                         leading: 1.25 + k / 10.0,
+                        width: if panel % 3 == 0 { 40.0 + k } else { 0.0 },
+                        scale: if panel % 2 == 0 { 100.0 } else { 80.0 },
                     }),
                     3 if panel % 2 == 0 => Source::Shape(ShapeSpec {
                         kind: if panel % 4 == 0 { ShapeKind::Ellipse } else { ShapeKind::Rect },

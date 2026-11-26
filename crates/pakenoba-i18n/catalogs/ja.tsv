@@ -955,7 +955,6 @@ blend	Color	カラー
 	{} item(s)	{} 件
 	Box type	箱の型
 	Preview	プレビュー
-	"align" is left, center or right	「align」は left、center、right のどれかです
 	"builtin" is logo or band	「builtin」は logo か band です
 	"font" is a font name	「font」はフォントの名前です
 	"kind" is missing	「kind」がありません
@@ -1556,3 +1555,10 @@ blend	Color	カラー
 	Japanese	和文
 	Latin	欧文
 	"style" is a font style name	「style」はフォントのスタイルの名前です
+	"align" is left, center, right or justify	「align」は left、center、right、justify のどれかです
+	Justify	両端揃え
+	Spread each line to both edges of the wrap width (the last line stays left)	各行を、折り返す幅の両端までそろえます（最後の行は左揃え）
+	Character width	文字の幅
+	100% is normal. Less makes the characters narrower (condensed), as is common in labels	100% がふつう。小さくすると字が細長く（長体に）なります。表示の欄でよく使います
+	Wrap width	折り返す幅
+	Wrap the text at a fixed width, keeping line-break rules (kinsoku)	決めた幅で折り返します（行頭・行末の禁則を守ります）

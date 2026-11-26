@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use eframe::egui;
 
-use pakenoba_core::project::{TEXT_LEADING, TEXT_SIZE, TEXT_SPACING, TextAlign, TextSpec};
+use pakenoba_core::project::{TEXT_LEADING, TEXT_SCALE, TEXT_SIZE, TEXT_SPACING, TextAlign, TextSpec};
 use pakenoba_core::surface::Decal;
 use pakenoba_core::template::P2;
 
@@ -21,7 +21,7 @@ const FIRST_WORDS: &str = "Your text";
 
 /// はじめの書式（フォントは、見つかったものを入れる）。
 pub(super) fn default_style() -> TextSpec {
-    TextSpec { text: String::new(), font: String::new(), style: String::new(), size: 8.0, color: [20, 20, 20], align: TextAlign::Left, spacing: 0.0, leading: 1.5 }
+    TextSpec { text: String::new(), font: String::new(), style: String::new(), size: 8.0, color: [20, 20, 20], align: TextAlign::Left, spacing: 0.0, leading: 1.5, width: 0.0, scale: 100.0 }
 }
 
 /// フォントの一覧の 1 行の高さ。
@@ -153,6 +153,8 @@ fn style_controls(ui: &mut egui::Ui, spec: &mut TextSpec, fonts: &mut Fonts, use
         for (align, label) in [(TextAlign::Left, t!("Left")), (TextAlign::Center, t!("Center")), (TextAlign::Right, t!("Right"))] {
             changed |= ui.selectable_value(&mut spec.align, align, label).on_hover_text(t!("Align {label}")).changed();
         }
+        // 両端揃えは、折り返す幅があるときに効く。
+        changed |= ui.selectable_value(&mut spec.align, TextAlign::Justify, t!("Justify")).on_hover_text(t!("Spread each line to both edges of the wrap width (the last line stays left)")).changed();
     });
     if !compact {
         ui.end_row();
@@ -161,6 +163,21 @@ fn style_controls(ui: &mut egui::Ui, spec: &mut TextSpec, fonts: &mut Fonts, use
         ui.end_row();
         ui.label(t!("Leading"));
         changed |= ui.add(egui::DragValue::new(&mut spec.leading).range(TEXT_LEADING).speed(0.01).max_decimals(2).suffix(t!(" ×"))).on_hover_text(t!("How far to move to the next line, as a multiple of the text size")).changed();
+        ui.end_row();
+        ui.label(t!("Character width"));
+        changed |= ui.add(egui::DragValue::new(&mut spec.scale).range(TEXT_SCALE).speed(0.5).max_decimals(0).suffix(" %")).on_hover_text(t!("100% is normal. Less makes the characters narrower (condensed), as is common in labels")).changed();
+        ui.end_row();
+        ui.label(t!("Wrap width"));
+        ui.horizontal(|ui| {
+            let mut wrap = spec.width > 0.0;
+            if ui.checkbox(&mut wrap, "").on_hover_text(t!("Wrap the text at a fixed width, keeping line-break rules (kinsoku)")).changed() {
+                spec.width = if wrap { 60.0 } else { 0.0 };
+                changed = true;
+            }
+            if wrap {
+                changed |= ui.add(egui::DragValue::new(&mut spec.width).range(1.0..=2000.0).speed(0.5).max_decimals(1).suffix(" mm")).changed();
+            }
+        });
         ui.end_row();
     }
     changed

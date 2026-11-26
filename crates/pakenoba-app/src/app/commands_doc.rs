@@ -42,8 +42,9 @@ pub(super) fn text_json(spec: &TextSpec) -> Value {
         TextAlign::Left => "left",
         TextAlign::Center => "center",
         TextAlign::Right => "right",
+        TextAlign::Justify => "justify",
     };
-    json!({ "text": spec.text, "font": spec.font, "style": spec.style, "size": spec.size, "color": hex(spec.color), "align": align, "spacing": spec.spacing, "leading": spec.leading })
+    json!({ "text": spec.text, "font": spec.font, "style": spec.style, "size": spec.size, "color": hex(spec.color), "align": align, "spacing": spec.spacing, "leading": spec.leading, "width": spec.width, "scale": spec.scale })
 }
 
 /// 図形を JSON に。
@@ -75,7 +76,8 @@ fn merge_text(mut spec: TextSpec, args: &Value) -> Result<TextSpec, String> {
             Some("left") => TextAlign::Left,
             Some("center") => TextAlign::Center,
             Some("right") => TextAlign::Right,
-            _ => return Err(t!("\"align\" is left, center or right").to_owned()),
+            Some("justify") => TextAlign::Justify,
+            _ => return Err(t!("\"align\" is left, center, right or justify").to_owned()),
         };
     }
     if let Some(spacing) = number(args, "spacing")? {
@@ -83,6 +85,12 @@ fn merge_text(mut spec: TextSpec, args: &Value) -> Result<TextSpec, String> {
     }
     if let Some(leading) = number(args, "leading")? {
         spec.leading = leading.clamp(0.5, 5.0);
+    }
+    if let Some(width) = number(args, "width")? {
+        spec.width = width.clamp(0.0, 2000.0);
+    }
+    if let Some(scale) = number(args, "scale")? {
+        spec.scale = scale.clamp(25.0, 400.0);
     }
     Ok(spec)
 }
