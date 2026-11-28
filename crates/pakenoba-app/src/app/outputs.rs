@@ -25,7 +25,11 @@ use crate::paint::{Canvas, Marks, paint};
 use crate::print::{Paper, PrintSettings, ReadyColor, ReadySide, SheetPrint, print_pdf, print_ready_pdf, tile};
 
 /// 出力の種類（左の一覧の順）。
-pub(super) const OUTPUTS: [(&str, bool); 9] = [("Dieline (PSD)", true), ("16:9 image (for slides)", true), ("Box-opening video", true), ("Store shelf picture", false), ("Full-size dieline (printed on A4 or A3 sheets)", true), ("Peek-in view (webcam)", true), ("Print-ready PDF (full size, with finish plates)", true), ("Images for generative AI (ControlNet, Firefly)", true), ("3D model (GLB, OBJ)", true)];
+pub(super) const OUTPUTS: [(&str, bool); 11] = [("Dieline (PSD)", true), ("16:9 image (for slides)", true), ("Box-opening video", true), ("Store shelf picture", false), ("Full-size dieline (printed on A4 or A3 sheets)", true), ("Peek-in view (webcam)", true), ("Print-ready PDF (full size, with finish plates)", true), ("Images for generative AI (ControlNet, Firefly)", true), ("3D model (GLB, OBJ)", true), ("Variants side by side", true), ("Proof sheets (PDF)", true)];
+/// バリエーションを並べた絵の出力の番号。
+pub(super) const COMPARE_OUTPUT: usize = 9;
+/// 校正紙の出力の番号。
+pub(super) const PROOF_OUTPUT: usize = 10;
 /// 入稿用の PDF の出力の番号。
 pub(super) const READY_OUTPUT: usize = 6;
 /// 生成AI用の画像の出力の番号。
@@ -34,7 +38,7 @@ pub(super) const VIEW_OUTPUT: usize = 7;
 pub(super) const MODEL_OUTPUT: usize = 8;
 
 /// 画像の大きさ（16:9）。
-const SHOT_SIZES: [(&str, [u32; 2]); 2] = [("1920 x 1080", [1920, 1080]), ("3840 x 2160 (4K)", [3840, 2160])];
+pub(super) const SHOT_SIZES: [(&str, [u32; 2]); 2] = [("1920 x 1080", [1920, 1080]), ("3840 x 2160 (4K)", [3840, 2160])];
 /// 背景の色。最後は透明。
 const BACKGROUNDS: [(&str, [f32; 4]); 3] = [("Light gray", [0.93, 0.93, 0.92, 1.0]), ("White", [1.0, 1.0, 1.0, 1.0]), ("Transparent", [0.0, 0.0, 0.0, 0.0])];
 /// 動画の大きさと、1 秒のコマ数。
@@ -65,6 +69,12 @@ pub(super) struct OutputSettings {
     pub assembled: bool,
     /// バリエーションがあるとき、型紙の PSD と入稿用の PDF を、すべてのバリエーションぶん書き出す（1 つに 1 ファイル）。
     pub all_variants: bool,
+    /// バリエーションを並べた絵を、箱（3D）で描く。偽なら展開図。
+    pub compare_3d: bool,
+    /// 並べた展開図に、共通と違うところの印を付ける。
+    pub compare_marks: bool,
+    /// 校正紙の紙（横長に使う）。
+    pub proof_paper: Paper,
 }
 
 /// 入稿用の PDF の絵の色の選び方。
@@ -108,7 +118,7 @@ impl ReadyColorChoice {
 
 impl Default for OutputSettings {
     fn default() -> Self {
-        OutputSettings { shot_size: 0, background: 0, movie_size: 0, movie_seconds: 3.0, movie_turn: true, print: PrintSettings::default(), dpi: 350, bleed: 3.0, view_size: 0, even_faces: true, color: ReadyColorChoice::Rgb, assembled: false, all_variants: false }
+        OutputSettings { shot_size: 0, background: 0, movie_size: 0, movie_seconds: 3.0, movie_turn: true, print: PrintSettings::default(), dpi: 350, bleed: 3.0, view_size: 0, even_faces: true, color: ReadyColorChoice::Rgb, assembled: false, all_variants: false, compare_3d: true, compare_marks: true, proof_paper: Paper::A4 }
     }
 }
 
@@ -205,7 +215,7 @@ impl App {
     }
 
     /// 書き出し用に、枠とガイドのない絵を、箱に貼り直す。戻すときは `restore_marks`。
-    fn clean_art(&mut self, ctx: &egui::Context, rs: &egui_wgpu::RenderState) -> (Option<usize>, Vec<usize>, bool) {
+    pub(super) fn clean_art(&mut self, ctx: &egui::Context, rs: &egui_wgpu::RenderState) -> (Option<usize>, Vec<usize>, bool) {
         let kept = (self.selected.take(), std::mem::take(&mut self.extra), self.show_guides);
         self.show_guides = false;
         self.hover_decal = None;
@@ -214,13 +224,13 @@ impl App {
         kept
     }
 
-    fn restore_marks(&mut self, kept: (Option<usize>, Vec<usize>, bool)) {
+    pub(super) fn restore_marks(&mut self, kept: (Option<usize>, Vec<usize>, bool)) {
         (self.selected, self.extra, self.show_guides) = kept;
         (self.art_dirty, self.back_dirty) = (true, true);
     }
 
     /// いまの視点の箱を、`size` の画像に描く。`frame` が真なら、開けきった箱が収まる視点にする（動画で、コマごとに大きさが変わらないように）。
-    fn render_box(&mut self, rs: &egui_wgpu::RenderState, size: [u32; 2], open: [f32; 2], yaw: f32, background: [f32; 4], frame: bool) -> Result<Vec<u8>, String> {
+    pub(super) fn render_box(&mut self, rs: &egui_wgpu::RenderState, size: [u32; 2], open: [f32; 2], yaw: f32, background: [f32; 4], frame: bool) -> Result<Vec<u8>, String> {
         let mesh = self.template.build_mesh_at(self.fold, [1.0 - open[0], 1.0 - open[1]]);
         let fit = if frame { self.template.build_mesh_at(self.fold, [0.0, 1.0 - open[1]]) } else { mesh.clone() };
         let aspect = size[0] as f32 / size[1] as f32;
@@ -896,6 +906,32 @@ impl App {
                     ui.label(t!("To look at it on Windows, use Blender, or open it in a browser viewer such as Babylon.js Sandbox."));
                 });
             }
+            COMPARE_OUTPUT => {
+                ui.label(t!("Puts every variant in one picture, drawn the same way, with its name, so the differences are easy to see."));
+                settings_section(ui, |ui| {
+                    form_row(ui, t!("Draw as"), |ui| {
+                        super::kit::segmented(ui, &mut self.output.compare_3d, &[(true, t!("Box"), t!("The box from the current viewing angle")), (false, t!("Dieline"), t!("The outside of the dieline, flat"))]);
+                    });
+                    form_row(ui, t!("Width"), |ui| {
+                        super::kit::segmented(ui, &mut self.output.shot_size, &[(0, "1920 px", ""), (1, "3840 px", "")]);
+                    });
+                    ui.add_enabled_ui(!self.output.compare_3d, |ui| {
+                        form_row(ui, t!("Differences"), |ui| {
+                            ui.checkbox(&mut self.output.compare_marks, t!("Red frames on what differs")).on_hover_text(t!("Layers shown, hidden or replaced only in that variant"));
+                        });
+                    });
+                });
+                self.compare_info(ui);
+            }
+            PROOF_OUTPUT => {
+                ui.label(t!("Makes one landscape page per variant: the dieline with what differs marked in red, the product information, the list of changes and boxes to sign. Print it, or send it for checking."));
+                settings_section(ui, |ui| {
+                    form_row(ui, t!("Paper"), |ui| {
+                        super::kit::segmented(ui, &mut self.output.proof_paper, &[(Paper::A4, "A4", ""), (Paper::A3, "A3", "")]);
+                    });
+                });
+                self.compare_info(ui);
+            }
             READY_OUTPUT => {
                 ui.label(t!("Makes a PDF to hand to a print shop: one full-size page per side, with the cut and fold lines and each finish as its own spot color plate."));
                 settings_section(ui, |ui| {
@@ -975,6 +1011,16 @@ impl App {
                 }
             }
             super::peek::PEEK_OUTPUT => self.peek_actions(ui),
+            COMPARE_OUTPUT => {
+                if primary(ui, t!("Save image…")).clicked() {
+                    self.export_compare(&ctx);
+                }
+            }
+            PROOF_OUTPUT => {
+                if primary(ui, t!("Save the proof sheets as PDF…")).clicked() {
+                    self.export_proof();
+                }
+            }
             READY_OUTPUT => {
                 if self.export_busy(ui) {
                 } else if primary(ui, t!("Save the print-ready PDF…")).clicked() {
@@ -982,6 +1028,16 @@ impl App {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// 並べる、校正紙の出力で、いくつ並ぶかの知らせ。
+    fn compare_info(&self, ui: &mut egui::Ui) {
+        let n = self.variants.list.len();
+        if n == 0 {
+            info(ui, t!("There are no variants, so the current design is used. Add variants from the ◇ menu at the top."));
+        } else {
+            info(ui, &t!("{} variant(s): {}", n, self.variants.list.iter().map(|v| v.name.as_str()).collect::<Vec<_>>().join(", ")));
         }
     }
 
@@ -1042,7 +1098,7 @@ impl App {
 
 
 /// 出力の一覧と見出しに出す、短い名前と、形式の 1 行（`OUTPUTS` と同じ並び）。
-pub(super) const OUTPUT_NAMES: [(&str, &str); 9] = [
+pub(super) const OUTPUT_NAMES: [(&str, &str); 11] = [
     ("Dieline", "PSD · with layers"),
     ("16:9 image", "PNG · for slides"),
     ("Box-opening video", "GIF"),
@@ -1052,11 +1108,14 @@ pub(super) const OUTPUT_NAMES: [(&str, &str); 9] = [
     ("Print-ready PDF", "Full size · finish plates · CMYK"),
     ("Images for generative AI", "ControlNet, Firefly"),
     ("3D model", "GLB, OBJ"),
+    ("Variants side by side", "PNG · all in one picture"),
+    ("Proof sheets", "PDF · for checking and sign-off"),
 ];
 
 /// 左の一覧の、まとまりと、そこに入る出力の番号。
-pub(super) const OUTPUT_GROUPS: [(&str, &[usize]); 3] = [
+pub(super) const OUTPUT_GROUPS: [(&str, &[usize]); 4] = [
     ("Show", &[1, 2, 3, super::peek::PEEK_OUTPUT]),
+    ("Check", &[COMPARE_OUTPUT, PROOF_OUTPUT]),
     ("Make and hand to print", &[0, 4, READY_OUTPUT]),
     ("To other apps", &[VIEW_OUTPUT, MODEL_OUTPUT]),
 ];

@@ -293,6 +293,17 @@ pub(super) fn draw_output(painter: &egui::Painter, c: Pos2, index: usize, stroke
             painter.line_segment([p(-4.0, 7.0), p(4.0, 7.0)], stroke);
             painter.line_segment([p(0.0, 4.5), p(0.0, 7.0)], stroke);
         }
+        // バリエーションを並べる: 並んだ 3 つの箱。
+        9 => {
+            for x in [-7.0, -1.5, 4.0] {
+                painter.rect_stroke(Rect::from_min_max(p(x, -3.5), p(x + 3.5, 3.5)), 0.5, stroke, StrokeKind::Middle);
+            }
+        }
+        // 校正紙: 紙に、チェックの印。
+        10 => {
+            painter.rect_stroke(Rect::from_min_max(p(-6.0, -7.0), p(6.0, 7.0)), 1.0, stroke, StrokeKind::Middle);
+            painter.add(Shape::line(vec![p(-3.0, 0.0), p(-0.5, 2.5), p(3.5, -2.5)], stroke));
+        }
         // 入稿用 PDF: 角を折った紙。
         6 => {
             painter.add(Shape::closed_line(vec![p(-5.5, -7.0), p(2.5, -7.0), p(5.5, -4.0), p(5.5, 7.0), p(-5.5, 7.0)], stroke));

@@ -468,6 +468,36 @@ impl App {
                 let mm = [self.template.max[0] - self.template.min[0], self.template.max[1] - self.template.min[1]];
                 Ok(json!({ "side": if back { "back" } else { "front" }, "width": w, "height": h, "mm": mm, "png_base64": base64(&png), "note": "The flat dieline with artwork and guides (cut lines, fold lines, glue flaps). The back is seen from the back (flipped left to right)." }))
             }
+            "export.proof" => {
+                let path = self.checked_path(args, true)?;
+                let paper = match args.get("paper").and_then(Value::as_str) {
+                    None | Some("A4") => crate::print::Paper::A4,
+                    Some("A3") => crate::print::Paper::A3,
+                    Some(other) => return Err(t!("\"paper\" is A4 or A3, not \"{other}\"")),
+                };
+                let kept = std::mem::replace(&mut self.output.proof_paper, paper);
+                let made = self.proof_pdf();
+                self.output.proof_paper = kept;
+                let (bytes, pages) = made?;
+                std::fs::write(&path, bytes).map_err(|e| t!("Could not save: {e}"))?;
+                Ok(json!({ "path": path.display().to_string(), "pages": pages }))
+            }
+            "export.compare" => {
+                let path = self.checked_path(args, true)?;
+                let size = match args.get("width").and_then(Value::as_u64) {
+                    None | Some(1920) => 0,
+                    Some(3840) => 1,
+                    Some(_) => return Err(t!("\"width\" is 1920 or 3840").to_owned()),
+                };
+                let kept = self.output.clone();
+                (self.output.shot_size, self.output.compare_3d, self.output.compare_marks) = (size, false, args.get("marks").and_then(Value::as_bool).unwrap_or(true));
+                let made = self.compare_image(&eframe::egui::Context::default());
+                self.output = kept;
+                let (w, h, rgba) = made?;
+                let bytes = super::outputs::png_bytes(w as u32, h as u32, &rgba)?;
+                std::fs::write(&path, bytes).map_err(|e| t!("Could not save: {e}"))?;
+                Ok(json!({ "path": path.display().to_string(), "width": w, "height": h, "variants": self.variants.list.len() }))
+            }
             "info.get" => Ok(json!({ "variant": self.variants.active, "fields": super::info::info_json(&self.info) })),
             "info.set" => {
                 let values = args.get("values").and_then(Value::as_object).ok_or_else(|| t!("\"values\" is an object of field keys and values").to_owned())?;

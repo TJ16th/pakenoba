@@ -1661,3 +1661,44 @@ blend	Color	カラー
 	"values" is an object of field keys and values	"values" は、項目の名前と値の組です
 	{} is not UTF-8 text. Save the CSV as UTF-8.	{} は UTF-8 の文字ではありません。CSV を UTF-8 で保存してください。
 	Model number	型番
+	 (inside)	（内側）
+	Approval	承認
+	Changes from the shared design	共通からの変更
+	Check the contents, the information and the marks, then sign. The red frames and numbers show what differs from the shared design.	中身、表示、マークを確かめて、署名してください。赤い枠と番号は、共通と違うところです。
+	Could not save the proof sheets: {e}	校正紙を保存できませんでした: {e}
+	Date	日付
+	Differences	違い
+	Draw as	描き方
+	Layers shown, hidden or replaced only in that variant	そのバリエーションだけで、表示・非表示や中身を変えたレイヤー
+	Made with PAKENOBA. This sheet is for checking; it is not production data and does not guarantee colors, die-cutting or print positions.	PAKENOBA で作成。確認のための紙です。製造用のデータではなく、色、抜き、刷る位置を保証するものではありません。
+	Makes one landscape page per variant: the dieline with what differs marked in red, the product information, the list of changes and boxes to sign. Print it, or send it for checking.	バリエーションごとに横長の 1 ページを作ります。展開図（違うところを赤で）、表示データ、変更の一覧、署名の欄。刷るか、確認に回してください。
+	None. This variant is the same as the shared design.	ありません。このバリエーションは共通と同じです。
+	Proof sheet	校正紙
+	Proof: {}	校正紙: {}
+	Puts every variant in one picture, drawn the same way, with its name, so the differences are easy to see.	すべてのバリエーションを、同じ描き方で、名前を添えて 1 枚に並べます。違いが見比べやすくなります。
+	Quality assurance	品質保証
+	Red frames on what differs	違うところに赤い枠
+	Save the proof sheets as PDF…	校正紙を PDF で保存…
+	Save the proof sheets	校正紙を保存
+	Save the variants side by side	バリエーションを並べた絵を保存
+	Saved {} ({pages} page(s))	{} を保存しました（{pages} ページ）
+	The box from the current viewing angle	いまの視点の箱
+	The outside of the dieline, flat	展開図の外側（平ら）
+	There are no variants, so the current design is used. Add variants from the ◇ menu at the top.	バリエーションがないので、いまのデザインを使います。バリエーションは、上の ◇ のメニューから足せます。
+	contents replaced	中身を差し替え
+	dieline	展開図
+	hidden	非表示
+	proof	校正紙
+	shown	表示
+	variants	バリエーション
+	{} layer(s) and {} info value(s) differ from the shared design	共通と違う: レイヤー {} 個、表示データの値 {} 個
+	{} variant(s): {}	バリエーション {} 個: {}
+	◆ Info values for this variant: {}	◆ このバリエーションだけの表示データの値: {} 個
+	Variants side by side	バリエーションを並べる
+	Proof sheets (PDF)	校正紙（PDF）
+	PNG · all in one picture	PNG · 1 枚に並べる
+	Proof sheets	校正紙
+	PDF · for checking and sign-off	PDF · 確認と署名用
+	Check	確かめる
+	"paper" is A4 or A3, not "{other}"	"paper" は A4 か A3 です（"{other}" ではなく）
+	"width" is 1920 or 3840	"width" は 1920 か 3840 です

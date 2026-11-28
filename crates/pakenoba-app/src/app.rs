@@ -24,6 +24,7 @@ mod select;
 mod sharp;
 mod variants;
 mod info;
+mod compare;
 pub(crate) mod settings;
 mod typing;
 mod shapes;

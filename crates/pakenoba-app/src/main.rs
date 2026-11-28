@@ -24,6 +24,7 @@ mod paint;
 mod print;
 mod text;
 mod infoblock;
+mod proof;
 mod vector;
 
 use std::process::ExitCode;
