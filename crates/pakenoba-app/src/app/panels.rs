@@ -102,6 +102,10 @@ impl App {
                     if step_tab_sized(ui, t!("Assets"), icons::draw_image, self.library.open, 13.0).on_hover_text(t!("The assets of this project, and folders and samples to import from (press again to go back)")).clicked() {
                         self.toggle_library();
                     }
+                    // バリエーションの切り替え（デザインと出力の工程）。
+                    if matches!(self.workspace, Workspace::Design | Workspace::Output) && !self.library.open {
+                        self.variant_switcher(ui);
+                    }
                 });
             });
         });

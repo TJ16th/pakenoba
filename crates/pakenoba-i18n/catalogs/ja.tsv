@@ -1562,3 +1562,27 @@ blend	Color	カラー
 	100% is normal. Less makes the characters narrower (condensed), as is common in labels	100% がふつう。小さくすると字が細長く（長体に）なります。表示の欄でよく使います
 	Wrap width	折り返す幅
 	Wrap the text at a fixed width, keeping line-break rules (kinsoku)	決めた幅で折り返します（行頭・行末の禁則を守ります）
+	Variant {}	バリエーション {}
+	No variants	バリエーションなし
+	Shared	共通
+	The design shared by every variant	すべてのバリエーションに共通のデザイン
+	Add a variant	バリエーションを追加
+	Starts from what you see now. Showing, hiding and changing the content of a layer then only affects this variant	今の見た目から始めます。そのあとのレイヤーの表示・非表示と中身の差し替えは、このバリエーションだけに効きます
+	Remove this variant	このバリエーションを削除
+	Variants: versions of this package that differ only in which layers are shown and what they contain (for example, for Japan and for the EU)	バリエーション: レイヤーの表示と中身だけが違う、このパッケージの別の版（たとえば日本向けと EU 向け）
+	Changed only in this variant	このバリエーションだけで変えています
+	Back to the common design	共通に戻す
+	Show this layer as in the design shared by every variant	このレイヤーを、すべてのバリエーションに共通の状態に戻します
+	Variant "{}" points to an asset that does not exist	バリエーション「{}」が、ない素材を指しています
+	Variant "{}" had a broken mark, so it was removed	バリエーション「{}」の印が壊れていたので、取り除きました
+	Variants	バリエーション
+	The one shown	表示中のもの
+	Only "{shown}", as it is on screen now	「{shown}」だけを、いまの画面のとおりに
+	One file for each variant, with the variant name added to the file name	バリエーションごとに 1 ファイル。ファイルの名前に、バリエーションの名前を足します
+	Showed another variant	別のバリエーションを表示
+	Added a variant	バリエーションを追加
+	Renamed a variant	バリエーションの名前を変更
+	Removed a variant	バリエーションを削除
+	There is no variant {}	バリエーション {} はありません
+	"id" is a variant id or null	"id" はバリエーションの id か null です
+	"variants" is shown or all, not "{other}"	"variants" は shown か all です（"{other}" ではなく）

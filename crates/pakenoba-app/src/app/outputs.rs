@@ -63,6 +63,8 @@ pub(super) struct OutputSettings {
     pub color: ReadyColorChoice,
     /// 型紙の PSD を、組み立て向き（外側の面を、箱の上での向きに並べたもの）で保存する。
     pub assembled: bool,
+    /// バリエーションがあるとき、型紙の PSD と入稿用の PDF を、すべてのバリエーションぶん書き出す（1 つに 1 ファイル）。
+    pub all_variants: bool,
 }
 
 /// 入稿用の PDF の絵の色の選び方。
@@ -106,7 +108,7 @@ impl ReadyColorChoice {
 
 impl Default for OutputSettings {
     fn default() -> Self {
-        OutputSettings { shot_size: 0, background: 0, movie_size: 0, movie_seconds: 3.0, movie_turn: true, print: PrintSettings::default(), dpi: 350, bleed: 3.0, view_size: 0, even_faces: true, color: ReadyColorChoice::Rgb, assembled: false }
+        OutputSettings { shot_size: 0, background: 0, movie_size: 0, movie_seconds: 3.0, movie_turn: true, print: PrintSettings::default(), dpi: 350, bleed: 3.0, view_size: 0, even_faces: true, color: ReadyColorChoice::Rgb, assembled: false, all_variants: false }
     }
 }
 
@@ -765,6 +767,7 @@ impl App {
                     form_row(ui, t!("Layout"), |ui| {
                         super::kit::segmented(ui, &mut self.output.assembled, &[(false, t!("Flat"), t!("The dieline as it is printed")), (true, t!("Assembled"), t!("The outside faces laid out as they face on the box (front in the middle, top above), so nothing comes out upside down"))]);
                     });
+                    self.variant_output_row(ui);
                     self.resolution_rows(ui);
                 });
                 self.resolution_info(ui);
@@ -896,6 +899,7 @@ impl App {
             READY_OUTPUT => {
                 ui.label(t!("Makes a PDF to hand to a print shop: one full-size page per side, with the cut and fold lines and each finish as its own spot color plate."));
                 settings_section(ui, |ui| {
+                    self.variant_output_row(ui);
                     self.resolution_rows(ui);
                     self.ready_color_choice(ui);
                 });

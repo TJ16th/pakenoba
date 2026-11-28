@@ -762,6 +762,11 @@ impl App {
             fx.on_hover_text(t!("Has adjustments for this artwork only"));
             right -= 22.0;
         }
+        if self.varies_here(index) {
+            let mark = ui.put(egui::Rect::from_center_size(egui::pos2(right - 7.0, cy), egui::vec2(14.0, 16.0)), egui::Label::new(egui::RichText::new("◆").size(11.0).color(super::theme::ACCENT)));
+            mark.on_hover_text(t!("Changed only in this variant"));
+            right -= 18.0;
+        }
         // 名前と、その下に種類（PhotoCraft と同じ 2 行）。
         let name_rect = egui::Rect::from_min_max(egui::pos2(x + 2.0, rect.top() + 2.0), egui::pos2(right.max(x + 20.0), rect.bottom() - 2.0));
         if let Some((renamed, text)) = &mut self.renaming
@@ -829,6 +834,13 @@ impl App {
 
     /// レイヤーの行の右クリックの項目。
     fn layer_menu(&mut self, ui: &mut egui::Ui, index: usize) {
+        if self.varies_here(index) {
+            if ui.button(t!("Back to the common design")).on_hover_text(t!("Show this layer as in the design shared by every variant")).clicked() {
+                self.reset_to_common(index);
+                ui.close();
+            }
+            ui.separator();
+        }
         if ui.button(t!("Rename")).clicked() {
             self.renaming = Some((index, self.decals[index].layer.name.clone().unwrap_or_default()));
             ui.close();

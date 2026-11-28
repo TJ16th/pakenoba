@@ -159,13 +159,13 @@ pub fn link(ui: &mut egui::Ui, linked: bool, tip: &str) -> egui::Response {
 /// いくつかから 1 つを選ぶ、つながった切り替え（PhotoCraft の Segmented）。返り値は、選び直したか。
 pub fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, options: &[(T, &str, &str)]) -> bool {
     let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, CONTROL), Sense::hover());
+    let (rect, whole) = ui.allocate_exact_size(vec2(width, CONTROL), Sense::hover());
     ui.painter().rect(rect, 3.0, theme::SUNKEN, Stroke::new(1.0, theme::CONTROL_EDGE), StrokeKind::Inside);
     let each = rect.width() / options.len().max(1) as f32;
     let mut changed = false;
     for (k, (option, label, tip)) in options.iter().enumerate() {
         let cell = Rect::from_min_size(rect.min + vec2(each * k as f32, 0.0), vec2(each, rect.height())).shrink(2.0);
-        let response = ui.interact(cell, ui.scope_id().with(("segment", k)), Sense::click()).on_hover_text(*tip);
+        let response = ui.interact(cell, whole.id.with(("segment", k)), Sense::click()).on_hover_text(*tip);
         let on = *value == *option;
         let fill = if on { theme::SELECTED } else if response.hovered() { theme::HOVER } else { Color32::TRANSPARENT };
         ui.painter().rect_filled(cell, 2.0, fill);

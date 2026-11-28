@@ -246,7 +246,7 @@ impl App {
                 if !self.pristine() && !self.open_tab() {
                     return Err(t!("Could not open a new tab").to_owned());
                 }
-                self.apply_project(pakenoba_core::project::Project { shape: super::Dims::for_shape(0, 0.5).shape(), material: Default::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new() });
+                self.apply_project(pakenoba_core::project::Project { shape: super::Dims::for_shape(0, 0.5).shape(), material: Default::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None });
                 self.file.path = None;
                 self.mark_saved();
                 Ok(Value::Null)
@@ -381,8 +381,13 @@ impl App {
                 if self.actor != "person" && !self.finishes.is_empty() && super::export::notes_path(&path).exists() {
                     return Err(t!("{} already exists. AI does not overwrite files; choose another name.", super::export::notes_path(&path).display()));
                 }
-                let files = self.with_sharp_text(|app| app.psd_files(&path))?;
-                Ok(json!({ "files": files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>() }))
+                let files = self.for_each_variant(args, &path, |app, target| {
+                    if app.actor != "person" && target != path.as_path() && target.exists() {
+                        return Err(t!("{} already exists. AI does not overwrite files; choose another name.", target.display()));
+                    }
+                    app.with_sharp_text(|app| app.psd_files(target))
+                })?;
+                Ok(json!({ "files": files.iter().flatten().map(|p| p.display().to_string()).collect::<Vec<_>>() }))
             }
             "export.pdf" => {
                 let path = self.checked_path(args, true)?;
@@ -392,9 +397,19 @@ impl App {
             "export.print_ready" => {
                 let path = self.checked_path(args, true)?;
                 self.export_args(args)?;
-                let pages = self.with_sharp_text(|app| app.ready_file(&path))?;
+                let saved = self.for_each_variant(args, &path, |app, target| {
+                    if app.actor != "person" && target != path.as_path() && target.exists() {
+                        return Err(t!("{} already exists. AI does not overwrite files; choose another name.", target.display()));
+                    }
+                    let pages = app.with_sharp_text(|app| app.ready_file(target))?;
+                    Ok((target.to_path_buf(), pages))
+                })?;
                 let coarse: Vec<Value> = self.coarse_images().into_iter().map(|(name, dpi)| json!({ "layer": name, "dpi": dpi })).collect();
-                Ok(json!({ "path": path.display().to_string(), "pages": pages, "dpi": self.export_frame().dpi_value().round(), "coarse_images": coarse }))
+                let dpi = self.export_frame().dpi_value().round();
+                match saved.as_slice() {
+                    [(one, pages)] if one == &path => Ok(json!({ "path": path.display().to_string(), "pages": pages, "dpi": dpi, "coarse_images": coarse })),
+                    _ => Ok(json!({ "files": saved.iter().map(|(p, pages)| json!({ "path": p.display().to_string(), "pages": pages })).collect::<Vec<_>>(), "dpi": dpi, "coarse_images": coarse })),
+                }
             }
             "version.list" => Ok(Value::Array(self.versions.iter().map(|v| json!({ "name": v.name, "time": v.time, "auto": v.auto, "layers": v.project.decals.len() })).collect())),
             "version.keep" => {
@@ -419,8 +434,76 @@ impl App {
                 let mm = [self.template.max[0] - self.template.min[0], self.template.max[1] - self.template.min[1]];
                 Ok(json!({ "side": if back { "back" } else { "front" }, "width": w, "height": h, "mm": mm, "png_base64": base64(&png), "note": "The flat dieline with artwork and guides (cut lines, fold lines, glue flaps). The back is seen from the back (flipped left to right)." }))
             }
+            "variant.list" => {
+                let (shared, list) = self.variant_parts();
+                let variants: Vec<Value> = list
+                    .iter()
+                    .map(|v| {
+                        let changes: Vec<Value> = v.picks.iter().filter(|p| shared.iter().any(|s| s.layer.id == p.layer)).map(|p| json!({ "layer": p.layer, "hidden": p.hidden, "content_changed": p.picture.is_some() })).collect();
+                        json!({ "id": v.id, "name": v.name, "changes": changes })
+                    })
+                    .collect();
+                Ok(json!({ "active": self.variants.active, "variants": variants }))
+            }
+            "variant.select" => {
+                let id = match args.get("id") {
+                    None | Some(Value::Null) => None,
+                    Some(v) => Some(v.as_u64().ok_or_else(|| t!("\"id\" is a variant id or null").to_owned())? as u32),
+                };
+                if id.is_some_and(|id| !self.variants.list.iter().any(|v| v.id == id)) {
+                    return Err(t!("There is no variant {}", id.unwrap_or_default()));
+                }
+                self.select_variant(id);
+                Ok(json!({ "active": self.variants.active }))
+            }
+            "variant.add" => {
+                let name = args.get("name").and_then(Value::as_str).map(str::to_owned);
+                Ok(json!({ "id": self.add_variant(name) }))
+            }
+            "variant.rename" => {
+                let id = self.variant_arg(args)?;
+                let name = args.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).ok_or_else(|| t!("\"name\" is missing").to_owned())?;
+                self.rename_variant(id, name.to_owned());
+                Ok(Value::Null)
+            }
+            "variant.remove" => {
+                let id = self.variant_arg(args)?;
+                self.remove_variant(id);
+                Ok(json!({ "active": self.variants.active }))
+            }
             _ => Err(t!("Unknown command \"{name}\"")),
         }
+    }
+
+    /// 引数の `id` が、あるバリエーションか。
+    fn variant_arg(&self, args: &Value) -> Result<u32, String> {
+        let id = super::commands::int(args, "id")? as u32;
+        if !self.variants.list.iter().any(|v| v.id == id) {
+            return Err(t!("There is no variant {}", id));
+        }
+        Ok(id)
+    }
+
+    /// 書き出しを、`variants` が all ならバリエーションごとに（ファイルの名前に、バリエーションの名前を足す）、
+    /// そうでなければ、いま見えているものだけで行う。柄の並びは、終わったら元に戻す。
+    fn for_each_variant<R>(&mut self, args: &Value, path: &Path, mut f: impl FnMut(&mut Self, &Path) -> Result<R, String>) -> Result<Vec<R>, String> {
+        let all = match args.get("variants").and_then(Value::as_str) {
+            None | Some("shown") => false,
+            Some("all") => true,
+            Some(other) => return Err(t!("\"variants\" is shown or all, not \"{other}\"")),
+        };
+        let kept_choice = std::mem::replace(&mut self.output.all_variants, all);
+        let runs = self.variant_runs();
+        self.output.all_variants = kept_choice;
+        let mut out = Vec::new();
+        for (name, decals) in runs {
+            let target = name.as_deref().map_or_else(|| path.to_path_buf(), |name| super::export::variant_path(path, name));
+            let kept = std::mem::replace(&mut self.decals, decals);
+            let result = f(self, &target);
+            self.decals = kept;
+            out.push(result?);
+        }
+        Ok(out)
     }
 
     /// `decal.add`: 素材、付属の見本、文字、図形のどれかを置く。

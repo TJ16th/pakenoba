@@ -832,6 +832,39 @@ pub struct Project {
     pub log: Vec<LogEntry>,
     /// 残した版（古い順）。`versions/` に入れる。
     pub versions: Vec<Version>,
+    /// バリエーション（同じ型の中で、レイヤーの表示・非表示と中身だけを変えたもの。日本向けと EU 向け など）。
+    /// `decals` は、どのバリエーションでもない「共通」の状態。
+    pub variants: Vec<Variant>,
+    /// いま選んでいるバリエーションの印（None なら共通）。
+    pub variant: Option<u32>,
+}
+
+/// バリエーション 1 つ。共通の柄に、レイヤーごとの上書きを重ねる。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Variant {
+    /// 決まった印（名前を変えても変わらない。1 から）。
+    pub id: u32,
+    pub name: String,
+    /// レイヤーごとの上書き（`Layer::id` で指す）。
+    pub layers: Vec<LayerOverride>,
+}
+
+/// バリエーションでの、レイヤー 1 つの上書き。位置や大きさ、調整などは共通のまま。
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayerOverride {
+    /// 上書きするレイヤーの印（`Layer::id`）。
+    pub layer: u32,
+    /// 表示・非表示（None なら共通のまま）。
+    pub hidden: Option<bool>,
+    /// 中身（文字の中身と書式、図形、画像の素材）。None なら共通のまま。
+    pub source: Option<Source>,
+}
+
+impl Variant {
+    /// レイヤーの上書き（なければ None）。
+    pub fn layer(&self, id: u32) -> Option<&LayerOverride> {
+        self.layers.iter().find(|o| o.layer == id)
+    }
 }
 
 /// 残した版。その時点の案件（設定のテキストと、指している素材とマスク）。
@@ -957,6 +990,37 @@ struct Manifest {
     decals: Vec<DecalEntry>,
     #[serde(rename = "finish", default, skip_serializing_if = "Vec::is_empty")]
     finishes: Vec<FinishEntry>,
+    /// バリエーション。
+    #[serde(rename = "variant", default, skip_serializing_if = "Vec::is_empty")]
+    variants: Vec<VariantEntry>,
+    /// いま選んでいるバリエーションの印（共通なら書かない）。
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    active_variant: u32,
+}
+
+/// バリエーション 1 つ（ファイルでの形）。
+#[derive(Serialize, Deserialize)]
+struct VariantEntry {
+    id: u32,
+    name: String,
+    #[serde(rename = "layer", default, skip_serializing_if = "Vec::is_empty")]
+    layers: Vec<VariantLayerEntry>,
+}
+
+/// バリエーションでの、レイヤー 1 つの上書き（ファイルでの形）。中身は、柄と同じく `asset`、`builtin`、`text`、`shape` のどれか。
+#[derive(Serialize, Deserialize)]
+struct VariantLayerEntry {
+    layer: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hidden: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    asset: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    builtin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text: Option<TextEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shape: Option<FigureEntry>,
 }
 
 /// 加工のレイヤー 1 つ。
@@ -1602,6 +1666,11 @@ impl Project {
                 return Err(Error::Broken(t!("Artwork {number} points to an asset that does not exist")));
             }
         }
+        for variant in &self.variants {
+            if variant.layers.iter().any(|o| matches!(o.source, Some(Source::Asset(asset)) if asset >= self.assets.len())) {
+                return Err(Error::Broken(t!("Variant \"{}\" points to an asset that does not exist", variant.name)));
+            }
+        }
         Ok(())
     }
 
@@ -1644,24 +1713,7 @@ impl Project {
                         _ => None,
                     };
                     let closed = matches!(placed.source, Source::Group { open: false });
-                    let (asset, builtin, text, shape) = match &placed.source {
-                        Source::Group { .. } | Source::Adjustment => (None, None, None, None),
-                        Source::Asset(index) => (Some(*index), None, None, None),
-                        Source::Builtin(name) => (None, Some(name.clone()), None, None),
-                        Source::Text(spec) => (
-                            None,
-                            None,
-                            Some(TextEntry { text: spec.text.clone(), font: spec.font.clone(), style: spec.style.clone(), size: tidy(spec.size), color: hex(spec.color), align: spec.align.name().to_owned(), spacing: tidy(spec.spacing), leading: tidy(spec.leading), width: tidy(spec.width), scale: tidy(spec.scale) }),
-                            None,
-                        ),
-                        Source::Shape(spec) => {
-                            let kind = match spec.kind {
-                                ShapeKind::Rect => "rect",
-                                ShapeKind::Ellipse => "ellipse",
-                            };
-                            (None, None, None, Some(FigureEntry { kind: kind.to_owned(), fill: spec.fill.map(hex), stroke: spec.stroke.map(hex), stroke_width: tidy(spec.stroke_width), radius: tidy(spec.radius) }))
-                        }
-                    };
+                    let (asset, builtin, text, shape) = picture_fields(&placed.source);
                     DecalEntry { id: placed.layer.id, asset, builtin, panel, nth, at: tidy2(placed.decal.at), size: tidy2(placed.decal.size), angle: tidy(placed.decal.angle), back: placed.back, name: placed.layer.name.clone(), hidden: placed.layer.hidden, locked: placed.layer.locked, lock_pixels: placed.layer.lock_pixels, lock_position: placed.layer.lock_position, opacity: (placed.layer.opacity < 100).then_some(placed.layer.opacity), fill: (placed.layer.fill < 100).then_some(placed.layer.fill), blend: (placed.layer.blend != Blend::Normal).then(|| placed.layer.blend.key().to_owned()), kind, closed, in_group: false, depth: placed.layer.depth, clipped: placed.layer.clipped, text, shape, mask: placed.layer.mask.as_ref().map(|m| MaskEntry { file: m.file(), width: m.w, height: m.h, invert: m.invert, disabled: !m.enabled }), adjust: placed.layer.adjust.iter().map(AdjustEntry::from).collect(), tile: placed.layer.tile.map(|t| TileEntry { gap: t.gap_mm().map(tidy), shift: t.shift, panel_only: t.panel_only, off: t.off }), traced: placed.layer.traced.as_ref().map(|t| TracedEntry { layer: t.layer, settings: t.settings.clone() }), vector: placed.layer.vector.as_ref().filter(|v| !v.is_plain()).map(VectorEntry::of) }
                 })
                 .collect(),
@@ -1686,6 +1738,23 @@ impl Project {
                     }
                 })
                 .collect(),
+            variants: self
+                .variants
+                .iter()
+                .map(|v| VariantEntry {
+                    id: v.id,
+                    name: v.name.clone(),
+                    layers: v
+                        .layers
+                        .iter()
+                        .map(|o| {
+                            let (asset, builtin, text, shape) = o.source.as_ref().map(picture_fields).unwrap_or_default();
+                            VariantLayerEntry { layer: o.layer, hidden: o.hidden, asset, builtin, text, shape }
+                        })
+                        .collect(),
+                })
+                .collect(),
+            active_variant: self.variant.unwrap_or(0),
         }
     }
 
@@ -1793,6 +1862,109 @@ impl Project {
         Project::read(BufReader::with_capacity(1 << 20, File::open(path)?))
     }
 }
+
+/// 柄の絵の出どころを、ファイルの形（素材の番号、付属の見本、文字、図形）にする。
+fn picture_fields(source: &Source) -> (Option<usize>, Option<String>, Option<TextEntry>, Option<FigureEntry>) {
+    match source {
+        Source::Group { .. } | Source::Adjustment => (None, None, None, None),
+        Source::Asset(index) => (Some(*index), None, None, None),
+        Source::Builtin(name) => (None, Some(name.clone()), None, None),
+        Source::Text(spec) => (
+            None,
+            None,
+            Some(TextEntry { text: spec.text.clone(), font: spec.font.clone(), style: spec.style.clone(), size: tidy(spec.size), color: hex(spec.color), align: spec.align.name().to_owned(), spacing: tidy(spec.spacing), leading: tidy(spec.leading), width: tidy(spec.width), scale: tidy(spec.scale) }),
+            None,
+        ),
+        Source::Shape(spec) => {
+            let kind = match spec.kind {
+                ShapeKind::Rect => "rect",
+                ShapeKind::Ellipse => "ellipse",
+            };
+            (None, None, None, Some(FigureEntry { kind: kind.to_owned(), fill: spec.fill.map(hex), stroke: spec.stroke.map(hex), stroke_width: tidy(spec.stroke_width), radius: tidy(spec.radius) }))
+        }
+    }
+}
+
+/// 柄の絵の出どころ（素材、付属の見本、文字、図形）を、ファイルの形から読む。読めなければ知らせて None。
+#[allow(clippy::too_many_arguments)]
+fn read_picture(asset: Option<usize>, builtin: &Option<String>, text: &Option<TextEntry>, shape: &Option<FigureEntry>, kept: &[Option<usize>], assets: &[AssetEntry], number: usize, problems: &mut Vec<String>) -> Option<Source> {
+    Some(match (asset, builtin) {
+        (None, None) if shape.is_some() => {
+            let Some(shape) = shape else { unreachable!() };
+            let kind = match shape.kind.as_str() {
+                "rect" => ShapeKind::Rect,
+                "ellipse" => ShapeKind::Ellipse,
+                other => {
+                    problems.push(t!("The shape type of artwork {number} ({other}) cannot be read, so it was made a rectangle"));
+                    ShapeKind::Rect
+                }
+            };
+            let mut color = |text: &Option<String>, what: &str| {
+                text.as_ref().map(|t| {
+                    from_hex(t).unwrap_or_else(|| {
+                        problems.push(t!("The {what} color of shape artwork {number} cannot be read, so it was made black"));
+                        [0, 0, 0]
+                    })
+                })
+            };
+            let (fill, stroke) = (color(&shape.fill, t!("Fill")), color(&shape.stroke, t!("Stroke")));
+            let clamp = |v: f64, range: &RangeInclusive<f32>, fallback: f32| if v.is_finite() { (v as f32).clamp(*range.start(), *range.end()) } else { fallback };
+            Source::Shape(ShapeSpec { kind, fill, stroke, stroke_width: clamp(shape.stroke_width, &SHAPE_STROKE, 1.0), radius: clamp(shape.radius, &SHAPE_RADIUS, 0.0) })
+        }
+        (None, None) if text.is_some() => {
+            let Some(text) = text else { unreachable!() };
+            let clamp = |v: f64, range: &RangeInclusive<f32>, what: &str, problems: &mut Vec<String>| {
+                let v = v as f32;
+                if !v.is_finite() {
+                    problems.push(t!("The {what} of text artwork {number} was not valid, so the normal value was used"));
+                    return None;
+                }
+                let c = v.clamp(*range.start(), *range.end());
+                if c != v {
+                    problems.push(t!("The {what} of text artwork {number} was out of range, so it was set to {c}"));
+                }
+                Some(c)
+            };
+            let color = from_hex(&text.color).unwrap_or_else(|| {
+                problems.push(t!("The color of text artwork {number} cannot be read, so it was made black"));
+                [0, 0, 0]
+            });
+            let align = TextAlign::from_name(&text.align).unwrap_or_else(|| {
+                problems.push(t!("The alignment of text artwork {number} cannot be read, so it was aligned left"));
+                TextAlign::Left
+            });
+            Source::Text(TextSpec {
+                text: text.text.clone(),
+                font: text.font.clone(),
+                style: text.style.clone(),
+                size: clamp(text.size, &TEXT_SIZE, t!("Size"), problems).unwrap_or(10.0),
+                color,
+                align,
+                spacing: clamp(text.spacing, &TEXT_SPACING, t!("Tracking"), problems).unwrap_or(0.0),
+                leading: clamp(text.leading, &TEXT_LEADING, t!("Leading"), problems).unwrap_or(1.5),
+                width: clamp(text.width, &TEXT_WIDTH, t!("Wrap width"), problems).unwrap_or(0.0),
+                scale: clamp(text.scale, &TEXT_SCALE, t!("Character width"), problems).unwrap_or(100.0),
+            })
+        }
+        (Some(asset), None) => match kept.get(asset) {
+            Some(Some(now)) => Source::Asset(*now),
+            Some(None) => {
+                problems.push(t!("Artwork {number} was removed because asset \"{}\" could not be read", assets[asset].name));
+                return None;
+            }
+            None => {
+                problems.push(t!("Artwork {number} was removed because it pointed to an asset that does not exist"));
+                return None;
+            }
+        },
+        (None, Some(name)) => Source::Builtin(name.clone()),
+        _ => {
+            problems.push(t!("Artwork {number} was removed because its picture setting was not valid"));
+            return None;
+        }
+    })
+}
+
 
 /// 設定のテキスト（`name`）と、それが指す素材とマスクを読む。
 fn read_manifest<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str) -> Result<Opened, Error> {
@@ -2054,79 +2226,10 @@ fn from_v1<R: Read + Seek>(table: toml::Table, zip: &mut ZipArchive<R>) -> Resul
                 }
                 None => unreachable!(),
             },
-            (None, None) if entry.shape.is_some() => {
-                let Some(shape) = &entry.shape else { unreachable!() };
-                let kind = match shape.kind.as_str() {
-                    "rect" => ShapeKind::Rect,
-                    "ellipse" => ShapeKind::Ellipse,
-                    other => {
-                        problems.push(t!("The shape type of artwork {number} ({other}) cannot be read, so it was made a rectangle"));
-                        ShapeKind::Rect
-                    }
-                };
-                let mut color = |text: &Option<String>, what: &str| {
-                    text.as_ref().map(|t| {
-                        from_hex(t).unwrap_or_else(|| {
-                            problems.push(t!("The {what} color of shape artwork {number} cannot be read, so it was made black"));
-                            [0, 0, 0]
-                        })
-                    })
-                };
-                let (fill, stroke) = (color(&shape.fill, t!("Fill")), color(&shape.stroke, t!("Stroke")));
-                let clamp = |v: f64, range: &RangeInclusive<f32>, fallback: f32| if v.is_finite() { (v as f32).clamp(*range.start(), *range.end()) } else { fallback };
-                Source::Shape(ShapeSpec { kind, fill, stroke, stroke_width: clamp(shape.stroke_width, &SHAPE_STROKE, 1.0), radius: clamp(shape.radius, &SHAPE_RADIUS, 0.0) })
-            }
-            (None, None) if entry.text.is_some() => {
-                let Some(text) = &entry.text else { unreachable!() };
-                let clamp = |v: f64, range: &RangeInclusive<f32>, what: &str, problems: &mut Vec<String>| {
-                    let v = v as f32;
-                    if !v.is_finite() {
-                        problems.push(t!("The {what} of text artwork {number} was not valid, so the normal value was used"));
-                        return None;
-                    }
-                    let c = v.clamp(*range.start(), *range.end());
-                    if c != v {
-                        problems.push(t!("The {what} of text artwork {number} was out of range, so it was set to {c}"));
-                    }
-                    Some(c)
-                };
-                let color = from_hex(&text.color).unwrap_or_else(|| {
-                    problems.push(t!("The color of text artwork {number} cannot be read, so it was made black"));
-                    [0, 0, 0]
-                });
-                let align = TextAlign::from_name(&text.align).unwrap_or_else(|| {
-                    problems.push(t!("The alignment of text artwork {number} cannot be read, so it was aligned left"));
-                    TextAlign::Left
-                });
-                Source::Text(TextSpec {
-                    text: text.text.clone(),
-                    font: text.font.clone(),
-                    style: text.style.clone(),
-                    size: clamp(text.size, &TEXT_SIZE, t!("Size"), &mut problems).unwrap_or(10.0),
-                    color,
-                    align,
-                    spacing: clamp(text.spacing, &TEXT_SPACING, t!("Tracking"), &mut problems).unwrap_or(0.0),
-                    leading: clamp(text.leading, &TEXT_LEADING, t!("Leading"), &mut problems).unwrap_or(1.5),
-                    width: clamp(text.width, &TEXT_WIDTH, t!("Wrap width"), &mut problems).unwrap_or(0.0),
-                    scale: clamp(text.scale, &TEXT_SCALE, t!("Character width"), &mut problems).unwrap_or(100.0),
-                })
-            }
-            (Some(asset), None) => match kept.get(asset) {
-                Some(Some(now)) => Source::Asset(*now),
-                Some(None) => {
-                    problems.push(t!("Artwork {number} was removed because asset \"{}\" could not be read", manifest.assets[asset].name));
-                    continue;
-                }
-                None => {
-                    problems.push(t!("Artwork {number} was removed because it pointed to an asset that does not exist"));
-                    continue;
-                }
+            _ => match read_picture(entry.asset, &entry.builtin, &entry.text, &entry.shape, &kept, &manifest.assets, number, &mut problems) {
+                Some(source) => source,
+                None => continue,
             },
-            (None, Some(name)) => Source::Builtin(name.clone()),
-            _ => {
-                problems.push(t!("Artwork {number} was removed because its picture setting was not valid"));
-                continue;
-            }
         };
         let Some(panel) = panel_index(&tpl, &entry.panel, entry.nth) else {
             problems.push(t!("Artwork {number} was removed because its panel \"{}\" is not in the dieline", pakenoba_i18n::trc("panel", &entry.panel)));
@@ -2215,7 +2318,28 @@ fn from_v1<R: Read + Seek>(table: toml::Table, zip: &mut ZipArchive<R>) -> Resul
         }
     }
 
-    Ok(Opened { project: Project { shape, material, finishes, assets, decals, base, back_base, log: Vec::new(), versions: Vec::new() }, problems })
+    // バリエーション。なくなったレイヤーへの上書きは捨てる。印が重なったものは、あとのほうを捨てる。
+    let mut variants: Vec<Variant> = Vec::new();
+    for entry in &manifest.variants {
+        if entry.id == 0 || variants.iter().any(|v| v.id == entry.id) {
+            problems.push(t!("Variant \"{}\" had a broken mark, so it was removed", entry.name));
+            continue;
+        }
+        let mut layers = Vec::new();
+        for (index, o) in entry.layers.iter().enumerate() {
+            if o.layer == 0 || !decals.iter().any(|d| d.layer.id == o.layer) || layers.iter().any(|l: &LayerOverride| l.layer == o.layer) {
+                continue;
+            }
+            let has_source = o.asset.is_some() || o.builtin.is_some() || o.text.is_some() || o.shape.is_some();
+            let source = if has_source { read_picture(o.asset, &o.builtin, &o.text, &o.shape, &kept, &manifest.assets, index + 1, &mut problems) } else { None };
+            if o.hidden.is_some() || source.is_some() {
+                layers.push(LayerOverride { layer: o.layer, hidden: o.hidden, source });
+            }
+        }
+        variants.push(Variant { id: entry.id, name: entry.name.clone(), layers });
+    }
+    let variant = (manifest.active_variant != 0 && variants.iter().any(|v| v.id == manifest.active_variant)).then_some(manifest.active_variant);
+    Ok(Opened { project: Project { shape, material, finishes, assets, decals, base, back_base, log: Vec::new(), versions: Vec::new(), variants, variant }, problems })
 }
 
 /// グループの入れ子とクリッピングマスクの決まりに合うように、印を直す（読むとき、並べ替えたあと）。
@@ -2336,6 +2460,21 @@ mod tests {
     }
 
     /// 型ごとに、すべてのパネルへ柄を置いた案件。
+    /// 見本の案件のバリエーション（レイヤー 1〜3 を上書きする）。
+    fn sample_variants() -> Vec<Variant> {
+        vec![
+            Variant { id: 1, name: "日本向け".to_owned(), layers: vec![LayerOverride { layer: 1, hidden: Some(true), source: None }] },
+            Variant {
+                id: 2,
+                name: "EU".to_owned(),
+                layers: vec![
+                    LayerOverride { layer: 2, hidden: None, source: Some(Source::Asset(2)) },
+                    LayerOverride { layer: 3, hidden: Some(false), source: Some(Source::Text(TextSpec { text: "Made in Japan".to_owned(), font: "Noto Sans".to_owned(), style: "Bold".to_owned(), size: 3.0, color: [10, 20, 30], align: TextAlign::Justify, spacing: 20.0, leading: 1.25, width: 30.0, scale: 90.0 })) },
+                ],
+            },
+        ]
+    }
+
     fn sample(kind: Kind) -> Project {
         let shape = shape(kind);
         let tpl = shape.template();
@@ -2429,7 +2568,7 @@ mod tests {
             LogEntry { time: "2026-11-24T12:00:00+09:00".to_owned(), actor: "person".to_owned(), command: "layer.blend.set".to_owned(), args: serde_json::json!({ "ids": [1, 2], "blend": "multiply" }) },
             LogEntry { time: "2026-11-24T12:01:00+09:00".to_owned(), actor: "agent:claude".to_owned(), command: "layer.visible".to_owned(), args: serde_json::Value::Null },
         ];
-        Project { shape, material: Material { paper: Paper::Kraft, coat: Coat::GlossPp }, finishes: vec![Finish { id: 900, name: Some("箔".to_owned()), hidden: true, wave: 0, ..Finish::foil(Foil::Hologram, 1) }, Finish { id: 901, height: 0.8, edge: 1.5, ..Finish::emboss(1, true) }, Finish { id: 902, ..Finish::spot_uv(1, true) }, Finish { id: 903, ..Finish::white(1) }], assets, decals, base, back_base, log, versions: Vec::new() }
+        Project { shape, material: Material { paper: Paper::Kraft, coat: Coat::GlossPp }, finishes: vec![Finish { id: 900, name: Some("箔".to_owned()), hidden: true, wave: 0, ..Finish::foil(Foil::Hologram, 1) }, Finish { id: 901, height: 0.8, edge: 1.5, ..Finish::emboss(1, true) }, Finish { id: 902, ..Finish::spot_uv(1, true) }, Finish { id: 903, ..Finish::white(1) }], assets, decals, base, back_base, log, versions: Vec::new(), variants: sample_variants(), variant: Some(2) }
     }
 
     fn bytes_of(project: &Project) -> Vec<u8> {
@@ -2540,7 +2679,7 @@ mod tests {
 
     #[test]
     fn 柄も素材もない案件を_保存して開ける() {
-        let project = Project { shape: shape(Kind::TuckBox), material: Material::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new() };
+        let project = Project { shape: shape(Kind::TuckBox), material: Material::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None };
         let opened = reopen(&project);
         assert!(opened.problems.is_empty());
         assert_eq!(opened.project, project);
@@ -2899,7 +3038,7 @@ mod tests {
         big.save(&path).unwrap();
         assert_eq!(Project::open(&path).unwrap().project, big);
         // 小さい案件で上書きしても、前の中身が後ろに残らない。
-        let small = Project { shape: shape(Kind::TuckBox), material: Material::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new() };
+        let small = Project { shape: shape(Kind::TuckBox), material: Material::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None };
         small.save(&path).unwrap();
         assert_eq!(Project::open(&path).unwrap().project, small);
         assert_eq!(fs::read(&path).unwrap(), bytes_of(&small));
@@ -2972,6 +3111,8 @@ mod tests {
             back_base: None,
             log: Vec::new(),
             versions: Vec::new(),
+            variants: Vec::new(),
+            variant: None,
         }
     }
 

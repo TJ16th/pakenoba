@@ -1,0 +1,453 @@
+//! バリエーション（同じ型の中で、レイヤーの表示・非表示と中身だけを変えたもの。日本向けと EU 向け など）。
+//!
+//! 画面では、いま選んでいるバリエーションを当てた柄の並び（`App::decals`）を、ふつうに直す。
+//! バリエーションを選んでいる間は、どれでもない「共通」の並びを `common` に取っておき、ほかへ移るときと保存するときに、
+//! いまの並びと共通を比べて分ける。
+//!
+//! - 表示・非表示と中身（文字、図形、画像の素材）の違い → そのバリエーションの上書き
+//! - それ以外の違い（位置、大きさ、向き、調整、マスク、名前、並び） → 共通（全部のバリエーションに効く）
+//! - 新しく足したレイヤー → 共通に足す（全部のバリエーションに出る。要らないところで隠す）
+//! - 消したレイヤー → 共通から消す
+//!
+//! 上書きの中身は、画面の中では絵（`Picture`）で持つ。素材の並びが変わっても、指す絵がずれないため。
+//! ファイルに書くとき、読むときに、素材の番号（`Source`）と行き来する。
+
+use std::sync::Arc;
+
+use eframe::egui;
+use pakenoba_core::project::{LayerOverride, Variant};
+use pakenoba_i18n::t;
+
+use super::App;
+use crate::paint::{Picture, Placed};
+
+/// バリエーション 1 つの、画面の中での形。
+#[derive(Clone)]
+pub(super) struct VariantInfo {
+    pub id: u32,
+    pub name: String,
+    /// レイヤーごとの上書き。
+    pub picks: Vec<Pick>,
+}
+
+/// レイヤー 1 つの上書き。
+#[derive(Clone)]
+pub(super) struct Pick {
+    pub layer: u32,
+    pub hidden: Option<bool>,
+    pub picture: Option<Picture>,
+}
+
+/// バリエーションの状態（元に戻すための記録にも、まるごと入る）。
+#[derive(Clone, Default)]
+pub(super) struct Variants {
+    pub list: Vec<VariantInfo>,
+    /// いま選んでいるバリエーションの印。None なら共通。
+    pub active: Option<u32>,
+    /// バリエーションを選んでいる間の、共通の柄の並び。
+    pub common: Option<Vec<Placed>>,
+}
+
+/// 2 つの絵が同じものか（画像は同じ素材の中身か、文字と図形は同じ書式か）。
+pub(super) fn same_picture(a: &Picture, b: &Picture) -> bool {
+    match (a, b) {
+        (Picture::Logo, Picture::Logo) | (Picture::Band, Picture::Band) | (Picture::Adjustment, Picture::Adjustment) => true,
+        (Picture::Image { rgba: x, .. }, Picture::Image { rgba: y, .. }) => Arc::ptr_eq(x, y),
+        (Picture::Text(x), Picture::Text(y)) => x.spec == y.spec,
+        (Picture::Shape(x), Picture::Shape(y)) => x == y,
+        (Picture::Group { .. }, Picture::Group { .. }) => true,
+        _ => false,
+    }
+}
+
+/// 共通の並びに、上書きを当てる。
+pub(super) fn apply(common: &[Placed], picks: &[Pick]) -> Vec<Placed> {
+    let mut out = common.to_vec();
+    for pick in picks {
+        if let Some(placed) = out.iter_mut().find(|p| p.layer.id == pick.layer && pick.layer != 0) {
+            if let Some(hidden) = pick.hidden {
+                placed.layer.hidden = hidden;
+            }
+            if let Some(picture) = &pick.picture {
+                placed.picture = picture.clone();
+            }
+        }
+    }
+    out
+}
+
+/// いまの並びを、共通と上書きに分ける（モジュールの説明のとおり）。
+pub(super) fn split(common: &[Placed], working: &[Placed]) -> (Vec<Placed>, Vec<Pick>) {
+    let mut shared = Vec::with_capacity(working.len());
+    let mut picks = Vec::new();
+    for placed in working {
+        let before = (placed.layer.id != 0).then(|| common.iter().find(|c| c.layer.id == placed.layer.id)).flatten();
+        let Some(before) = before else {
+            shared.push(placed.clone());
+            continue;
+        };
+        let hidden = (placed.layer.hidden != before.layer.hidden).then_some(placed.layer.hidden);
+        // グループの開け閉めは、画面の都合なので、上書きにしない（共通に入れる）。
+        let group = matches!((&placed.picture, &before.picture), (Picture::Group { .. }, Picture::Group { .. }));
+        let picture = (!group && !same_picture(&placed.picture, &before.picture)).then(|| placed.picture.clone());
+        if hidden.is_some() || picture.is_some() {
+            picks.push(Pick { layer: placed.layer.id, hidden, picture });
+        }
+        let mut kept = placed.clone();
+        kept.layer.hidden = before.layer.hidden;
+        if !group {
+            kept.picture = before.picture.clone();
+        }
+        shared.push(kept);
+    }
+    (shared, picks)
+}
+
+impl App {
+    /// いま選んでいるバリエーション。
+    pub(super) fn active_variant(&self) -> Option<&VariantInfo> {
+        let id = self.variants.active?;
+        self.variants.list.iter().find(|v| v.id == id)
+    }
+
+    /// 共通と、全部のバリエーションの上書き（いま選んでいるものは、いまの並びから分けたもの）。画面は変えない。
+    pub(super) fn variant_parts(&self) -> (Vec<Placed>, Vec<VariantInfo>) {
+        match (&self.variants.common, self.variants.active) {
+            (Some(common), Some(active)) => {
+                let (shared, picks) = split(common, &self.decals);
+                let list = self.variants.list.iter().map(|v| if v.id == active { VariantInfo { picks: picks.clone(), ..v.clone() } } else { v.clone() }).collect();
+                (shared, list)
+            }
+            _ => (self.decals.clone(), self.variants.list.clone()),
+        }
+    }
+
+    /// バリエーションを替える（None で共通）。元に戻せる。
+    pub(super) fn select_variant(&mut self, target: Option<u32>) {
+        if target == self.variants.active || target.is_some_and(|id| !self.variants.list.iter().any(|v| v.id == id)) {
+            return;
+        }
+        self.checkpoint();
+        self.ensure_ids();
+        let (shared, list) = self.variant_parts();
+        self.variants.list = list;
+        match target {
+            Some(id) => {
+                let picks = self.variants.list.iter().find(|v| v.id == id).map(|v| v.picks.clone()).unwrap_or_default();
+                self.decals = apply(&shared, &picks);
+                self.variants.common = Some(shared);
+            }
+            None => {
+                self.decals = shared;
+                self.variants.common = None;
+            }
+        }
+        self.variants.active = target;
+        self.variants_changed();
+    }
+
+    /// バリエーションを足す（いま見えている状態から始める）。足したものを選ぶ。
+    pub(super) fn add_variant(&mut self, name: Option<String>) -> u32 {
+        let id = self.variants.list.iter().map(|v| v.id).max().unwrap_or(0) + 1;
+        let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| t!("Variant {}", id));
+        self.checkpoint();
+        self.ensure_ids();
+        // いま選んでいるものの上書きを、そのまま写す（新しいバリエーションは、いまの見た目から始まる）。
+        let (shared, mut list) = self.variant_parts();
+        let picks = self.variants.active.and_then(|a| list.iter().find(|v| v.id == a)).map(|v| v.picks.clone()).unwrap_or_default();
+        list.push(VariantInfo { id, name, picks: picks.clone() });
+        self.variants.list = list;
+        self.decals = apply(&shared, &picks);
+        self.variants.common = Some(shared);
+        self.variants.active = Some(id);
+        self.variants_changed();
+        id
+    }
+
+    /// バリエーションの名前を変える。
+    pub(super) fn rename_variant(&mut self, id: u32, name: String) {
+        if name.trim().is_empty() || !self.variants.list.iter().any(|v| v.id == id) {
+            return;
+        }
+        self.checkpoint();
+        if let Some(v) = self.variants.list.iter_mut().find(|v| v.id == id) {
+            v.name = name.trim().to_owned();
+        }
+    }
+
+    /// バリエーションを消す。選んでいたものなら、共通に戻る。元に戻せる。
+    pub(super) fn remove_variant(&mut self, id: u32) {
+        if !self.variants.list.iter().any(|v| v.id == id) {
+            return;
+        }
+        if self.variants.active == Some(id) {
+            self.select_variant(None);
+        } else {
+            self.checkpoint();
+        }
+        self.variants.list.retain(|v| v.id != id);
+        self.variants_changed();
+    }
+
+    /// いま選んでいるバリエーションで、そのレイヤーを共通と違えているか（レイヤーの欄の印）。
+    pub(super) fn varies_here(&self, index: usize) -> bool {
+        let (Some(common), Some(placed)) = (&self.variants.common, self.decals.get(index)) else { return false };
+        common.iter().find(|c| c.layer.id == placed.layer.id && c.layer.id != 0).is_some_and(|c| c.layer.hidden != placed.layer.hidden || !matches!(c.picture, Picture::Group { .. }) && !same_picture(&c.picture, &placed.picture))
+    }
+
+    /// そのレイヤーを、共通と同じに戻す（このバリエーションだけの変更をやめる）。元に戻せる。
+    pub(super) fn reset_to_common(&mut self, index: usize) {
+        let Some(common) = &self.variants.common else { return };
+        let Some(placed) = self.decals.get(index) else { return };
+        let Some(before) = common.iter().find(|c| c.layer.id == placed.layer.id && c.layer.id != 0).cloned() else { return };
+        self.checkpoint();
+        let placed = &mut self.decals[index];
+        placed.layer.hidden = before.layer.hidden;
+        placed.picture = before.picture;
+        self.art_dirty = true;
+        self.back_dirty = true;
+    }
+
+    /// 書き出す柄の並び。「すべてのバリエーション」なら、バリエーションごとに（名前と並び）。そうでなければ、いま見えている並びだけ。
+    pub(super) fn variant_runs(&self) -> Vec<super::export::Run> {
+        if !self.output.all_variants || self.variants.list.is_empty() {
+            return vec![(None, self.decals.clone())];
+        }
+        let (shared, list) = self.variant_parts();
+        let mut used: Vec<String> = Vec::new();
+        list.iter()
+            .map(|v| {
+                // 同じ名前が 2 つあれば、番号を足して、ファイルが上書きされないように。
+                let mut name = v.name.trim().to_owned();
+                if name.is_empty() || used.contains(&name) {
+                    name = format!("{name}{}", v.id);
+                }
+                used.push(name.clone());
+                (Some(name), apply(&shared, &v.picks))
+            })
+            .collect()
+    }
+
+    /// 出力の欄の「バリエーション」の行（バリエーションがあるときだけ）。
+    pub(super) fn variant_output_row(&mut self, ui: &mut egui::Ui) {
+        if self.variants.list.is_empty() {
+            return;
+        }
+        let shown = self.active_variant().map_or_else(|| t!("Shared").to_owned(), |v| v.name.clone());
+        super::outputs::form_row(ui, t!("Variants"), |ui| {
+            super::kit::segmented(ui, &mut self.output.all_variants, &[(false, t!("The one shown"), &t!("Only \"{shown}\", as it is on screen now")), (true, t!("All"), t!("One file for each variant, with the variant name added to the file name"))]);
+        });
+    }
+
+    fn variants_changed(&mut self) {
+        self.selected = self.selected.filter(|&i| i < self.decals.len());
+        self.extra.retain(|&i| i < self.decals.len());
+        (self.hover_decal, self.grab) = (None, None);
+        self.art_dirty = true;
+        self.back_dirty = true;
+    }
+
+    /// 案件のファイルに書く形（`Source`）にする。素材が見つからない上書きは捨てて、その数を返す。
+    pub(super) fn variants_for_file(&self, list: &[VariantInfo]) -> (Vec<Variant>, usize) {
+        let mut lost = 0;
+        let variants = list
+            .iter()
+            .map(|v| Variant {
+                id: v.id,
+                name: v.name.clone(),
+                layers: v
+                    .picks
+                    .iter()
+                    .filter_map(|p| {
+                        let source = match &p.picture {
+                            Some(picture) => match self.source_of(picture) {
+                                Some(source) => Some(source),
+                                None => {
+                                    lost += 1;
+                                    None
+                                }
+                            },
+                            None => None,
+                        };
+                        (p.hidden.is_some() || source.is_some()).then_some(LayerOverride { layer: p.layer, hidden: p.hidden, source })
+                    })
+                    .collect(),
+            })
+            .collect();
+        (variants, lost)
+    }
+
+    /// 案件のファイルから読んだバリエーション（絵にしたもの）を入れ、選んでいたものを当てる。
+    pub(super) fn variants_from_file(&mut self, list: Vec<VariantInfo>, active: Option<u32>) {
+        self.variants.list = list;
+        self.variants.common = None;
+        self.variants.active = None;
+        if let Some(id) = active
+            && let Some(v) = self.variants.list.iter().find(|v| v.id == id)
+        {
+            let picks = v.picks.clone();
+            let shared = std::mem::take(&mut self.decals);
+            self.decals = apply(&shared, &picks);
+            self.variants.common = Some(shared);
+            self.variants.active = Some(id);
+        }
+    }
+
+    /// 上の帯の、バリエーションの切り替え。
+    pub(super) fn variant_switcher(&mut self, ui: &mut egui::Ui) {
+        let label = match self.active_variant() {
+            Some(v) => v.name.clone(),
+            None if self.variants.list.is_empty() => t!("No variants").to_owned(),
+            None => t!("Shared").to_owned(),
+        };
+        let mut select: Option<Option<u32>> = None;
+        let mut add = false;
+        let mut remove = None;
+        let id = ui.make_persistent_id("variant-rename");
+        egui::ComboBox::from_id_salt("variant-switch")
+            .selected_text(format!("◇ {label}"))
+            .width(150.0)
+            .show_ui(ui, |ui| {
+                ui.set_min_width(220.0);
+                if ui.selectable_label(self.variants.active.is_none(), t!("Shared")).on_hover_text(t!("The design shared by every variant")).clicked() {
+                    select = Some(None);
+                }
+                for v in &self.variants.list {
+                    if ui.selectable_label(self.variants.active == Some(v.id), &v.name).clicked() {
+                        select = Some(Some(v.id));
+                    }
+                }
+                ui.separator();
+                if ui.button(t!("Add a variant")).on_hover_text(t!("Starts from what you see now. Showing, hiding and changing the content of a layer then only affects this variant")).clicked() {
+                    add = true;
+                }
+                if let Some(active) = self.variants.active {
+                    let mut name: String = ui.data_mut(|d| d.get_temp(id)).unwrap_or_else(|| self.active_variant().map(|v| v.name.clone()).unwrap_or_default());
+                    ui.horizontal(|ui| {
+                        ui.label(t!("Name"));
+                        let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(140.0));
+                        if r.changed() {
+                            ui.data_mut(|d| d.insert_temp(id, name.clone()));
+                        }
+                        if r.lost_focus() {
+                            ui.data_mut(|d| d.remove::<String>(id));
+                            self.rename_variant(active, name.clone());
+                        }
+                    });
+                    if ui.button(t!("Remove this variant")).clicked() {
+                        remove = Some(active);
+                    }
+                }
+            })
+            .response
+            .on_hover_text(t!("Variants: versions of this package that differ only in which layers are shown and what they contain (for example, for Japan and for the EU)"));
+        if let Some(target) = select {
+            self.select_variant(target);
+        }
+        if add {
+            self.add_variant(None);
+        }
+        if let Some(id) = remove {
+            self.remove_variant(id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pakenoba_core::project::Layer;
+    use pakenoba_core::surface::Decal;
+
+    fn placed(id: u32, hidden: bool, shape: u8) -> Placed {
+        let spec = pakenoba_core::project::ShapeSpec { kind: pakenoba_core::project::ShapeKind::Rect, fill: Some([shape, 0, 0]), stroke: None, stroke_width: 1.0, radius: 0.0 };
+        Placed { decal: Decal { panel: 0, at: [0.5, 0.5], size: [10.0, 10.0], angle: 0.0 }, picture: Picture::Shape(spec), back: false, layer: Layer { id, hidden, ..Layer::default() } }
+    }
+
+    #[test]
+    fn 表示と中身の違いは上書きに_位置の違いは共通に入る() {
+        let common = vec![placed(1, false, 1), placed(2, false, 2)];
+        let mut working = common.clone();
+        working[0].layer.hidden = true;
+        working[1].picture = placed(2, false, 9).picture;
+        working[1].decal.at = [0.2, 0.3];
+        let (shared, picks) = split(&common, &working);
+        assert_eq!(picks.len(), 2);
+        assert_eq!(picks[0].hidden, Some(true));
+        assert!(picks[1].picture.is_some() && picks[1].hidden.is_none());
+        // 共通には、表示と中身は元のまま、位置は新しいものが入る。
+        assert!(!shared[0].layer.hidden);
+        assert!(same_picture(&shared[1].picture, &common[1].picture));
+        assert_eq!(shared[1].decal.at, [0.2, 0.3]);
+        // 当て直すと、いまの並びに戻る。
+        let again = apply(&shared, &picks);
+        assert!(again[0].layer.hidden);
+        assert!(same_picture(&again[1].picture, &working[1].picture));
+    }
+
+    #[test]
+    fn 足したレイヤーは共通に入り_消したレイヤーは共通から消える() {
+        let common = vec![placed(1, false, 1), placed(2, false, 2)];
+        let working = vec![placed(2, false, 2), placed(3, true, 3)];
+        let (shared, picks) = split(&common, &working);
+        assert!(picks.is_empty());
+        assert_eq!(shared.iter().map(|p| p.layer.id).collect::<Vec<_>>(), [2, 3]);
+        assert!(shared[1].layer.hidden, "新しいレイヤーは、そのままの状態で共通に入る");
+    }
+
+    #[test]
+    fn すべてのバリエーションを_1_つずつ別のファイルに書き出す() {
+        let mut app = App::new(&super::super::Initial::default());
+        app.decals = vec![placed(1, false, 1), placed(2, false, 2)];
+        app.add_variant(Some("EU".into()));
+        app.decals[0].layer.hidden = true;
+        app.add_variant(Some("JP".into()));
+        // 足したバリエーションは、いまの見た目（1 を隠した）から始まる。
+        assert!(app.decals[0].layer.hidden);
+        app.decals[0].layer.hidden = false;
+        app.decals[1].layer.hidden = true;
+        // 表示中のものだけ。
+        assert_eq!(app.variant_runs().len(), 1);
+        app.output.all_variants = true;
+        let runs = app.variant_runs();
+        let shown: Vec<_> = runs.iter().map(|(name, d)| (name.clone().unwrap_or_default(), d[0].layer.hidden, d[1].layer.hidden)).collect();
+        assert_eq!(shown, [("EU".to_owned(), true, false), ("JP".to_owned(), false, true)]);
+
+        let dir = std::env::temp_dir().join(format!("pakenoba-variants-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        app.output.dpi = 100;
+        app.start_export(super::super::export::ExportKind::Psd, dir.join("box.psd"));
+        let job = app.export_job.take().expect("export started");
+        let message = job.handle.join().unwrap().expect("saved");
+        assert!(message.contains("box_EU.psd") && message.contains("box_JP.psd"), "{message}");
+        assert!(dir.join("box_EU.psd").is_file() && dir.join("box_JP.psd").is_file());
+        assert!(!dir.join("box.psd").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn バリエーションの名前を_ファイルの名前に足す() {
+        let path = std::path::Path::new("/tmp/box_dieline.psd");
+        assert_eq!(super::super::export::variant_path(path, "EU / CE"), std::path::Path::new("/tmp/box_dieline_EU _ CE.psd"));
+        assert_eq!(super::super::export::variant_path(path, "日本向け."), std::path::Path::new("/tmp/box_dieline_日本向け.psd"));
+    }
+
+    #[test]
+    fn コマンドでバリエーションを作って切り替える() {
+        use serde_json::json;
+        let mut app = App::new(&super::super::Initial::default());
+        app.decals = vec![placed(1, false, 1), placed(2, false, 2)];
+        let id = app.run_command("person", "variant.add", json!({ "name": "EU" })).unwrap()["id"].as_u64().unwrap();
+        app.run_command("person", "layer.visible", json!({ "ids": [2], "visible": false })).unwrap();
+        let list = app.run_command("person", "variant.list", json!({})).unwrap();
+        assert_eq!(list["active"], json!(id));
+        assert_eq!(list["variants"][0]["changes"], json!([{ "layer": 2, "hidden": true, "content_changed": false }]));
+        app.run_command("person", "variant.select", json!({ "id": null })).unwrap();
+        assert!(!app.decals[1].layer.hidden, "共通では見えている");
+        app.run_command("person", "variant.select", json!({ "id": id })).unwrap();
+        assert!(app.decals[1].layer.hidden);
+        assert!(app.run_command("person", "variant.select", json!({ "id": 99 })).is_err());
+        app.run_command("person", "edit.undo", json!({})).unwrap();
+        assert!(!app.decals[1].layer.hidden, "切り替えは元に戻せる");
+    }
+}

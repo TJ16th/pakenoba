@@ -22,6 +22,7 @@ mod samples;
 mod recovery;
 mod select;
 mod sharp;
+mod variants;
 pub(crate) mod settings;
 mod typing;
 mod shapes;
@@ -497,6 +498,8 @@ struct Snapshot {
     library: Vec<assets::Stash>,
     /// 展開図まるごとの絵（表と裏）。差し替えと外すを元に戻すため（中身は共有しているので、軽い）。
     bases: [Option<base::BaseArt>; 2],
+    /// バリエーション（いま選んでいるものと、共通の並び）。
+    variants: variants::Variants,
 }
 
 struct App {
@@ -723,6 +726,8 @@ struct App {
     back_dirty: bool,
     /// 画面の絵を、細かく描き直すのを待っている（動かし終わってから、少し待って描く）。
     sharp: sharp::SharpState,
+    /// バリエーション（日本向け、EU 向け など）。
+    variants: variants::Variants,
     /// いまの裏の画像に、柄が描いてあるか。
     back_has_decals: bool,
     fold: f32,
@@ -894,6 +899,7 @@ impl App {
             back_tex_dirty: true,
             back_dirty: true,
             sharp: sharp::SharpState::default(),
+            variants: variants::Variants::default(),
             back_has_decals: false,
             fold: initial.fold.clamp(0.0, 1.0),
             animate_to: None,
@@ -972,7 +978,7 @@ impl App {
 
     /// いまの、柄の状態。
     fn snapshot(&self) -> Snapshot {
-        Snapshot { decals: self.decals.clone(), finishes: self.finishes.clone(), selected: self.selected, extra: self.extra.clone(), dims: self.dims, library: self.library(), bases: self.bases.clone() }
+        Snapshot { decals: self.decals.clone(), finishes: self.finishes.clone(), selected: self.selected, extra: self.extra.clone(), dims: self.dims, library: self.library(), bases: self.bases.clone(), variants: self.variants.clone() }
     }
 
     /// これから柄を変える。変える前の状態を、元に戻せるように覚える。
@@ -1004,6 +1010,7 @@ impl App {
             self.refit_bases();
         }
         self.decals = state.decals;
+        self.variants = state.variants;
         self.finishes = state.finishes;
         self.finish_selected = self.finish_selected.filter(|&i| i < self.finishes.len());
         self.selected = state.selected.filter(|&i| i < self.decals.len());

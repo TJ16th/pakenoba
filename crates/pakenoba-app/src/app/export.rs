@@ -17,10 +17,14 @@ pub(super) enum ExportKind {
     Atlas,
 }
 
+/// 書き出す 1 回ぶん: バリエーションの名前（ファイルの名前に足す。None なら足さない）と、柄の並び。
+pub(super) type Run = (Option<String>, Vec<crate::paint::Placed>);
+
 /// 書き出しに要る、案件の写し（別のスレッドへ渡す）。
 pub(super) struct ExportCopy {
     dims: super::Dims,
-    decals: Vec<crate::paint::Placed>,
+    /// 書き出す柄の並び。バリエーションをまとめて書き出すときは、バリエーションごと（名前をファイルの名前に足す）。
+    runs: Vec<Run>,
     finishes: Vec<pakenoba_core::material::Finish>,
     bases: [Option<super::base::BaseArt>; 2],
     output: super::outputs::OutputSettings,
@@ -32,7 +36,7 @@ pub(super) struct ExportJob {
     kind: ExportKind,
     path: PathBuf,
     started: std::time::Instant,
-    handle: std::thread::JoinHandle<Result<String, String>>,
+    pub(super) handle: std::thread::JoinHandle<Result<String, String>>,
 }
 
 /// 書き出しの細かさ（dpi）の選択肢。100 は画面と同じ（1 mm 4 画素）。
@@ -62,6 +66,19 @@ pub(super) fn back_path(front: &Path) -> PathBuf {
 pub(super) fn notes_path(front: &Path) -> PathBuf {
     let stem = front.file_stem().map_or_else(|| t!("Dieline").to_owned(), |s| s.to_string_lossy().into_owned());
     front.with_file_name(format!("{stem}_finishes.txt"))
+}
+
+/// バリエーションごとのファイルの名前。名前の終わりに「_バリエーションの名前」を足す（例: 箱_型紙.psd → 箱_型紙_EU.psd）。
+/// ファイルの名前に使えない文字は「_」にする。
+pub(super) fn variant_path(path: &Path, variant: &str) -> PathBuf {
+    let safe: String = variant.trim().chars().map(|c| if c.is_control() || matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c }).collect();
+    let safe = safe.trim_end_matches(['.', ' ']);
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = match path.extension() {
+        Some(ext) => format!("{stem}_{safe}.{}", ext.to_string_lossy()),
+        None => format!("{stem}_{safe}"),
+    };
+    path.with_file_name(name)
 }
 
 /// 名前に `.psd` が付いていなければ、足す。
@@ -228,15 +245,36 @@ impl App {
             self.say(t!("Another export is running. Wait until it has finished."));
             return;
         }
-        let copy = ExportCopy { dims: self.dims, decals: self.with_sharp_text(|app| app.decals.clone()), finishes: self.finishes.clone(), bases: self.bases.clone(), output: self.output.clone(), project: self.file.path.clone() };
+        let mut runs = Vec::new();
+        for (name, decals) in self.variant_runs() {
+            let kept = std::mem::replace(&mut self.decals, decals);
+            let sharp = self.with_sharp_text(|app| app.decals.clone());
+            self.decals = kept;
+            runs.push((name, sharp));
+        }
+        let copy = ExportCopy { dims: self.dims, runs, finishes: self.finishes.clone(), bases: self.bases.clone(), output: self.output.clone(), project: self.file.path.clone() };
         let target = path.clone();
         let handle = std::thread::spawn(move || {
-            let app = App::headless(copy);
-            match kind {
-                ExportKind::Psd => app.psd_message(&target),
-                ExportKind::Ready => app.ready_message(&target),
-                ExportKind::Atlas => app.atlas_psd().and_then(|bytes| std::fs::write(&target, bytes).map_err(|e| e.to_string())).map(|()| t!("Saved: {}. Draw on it, then drop it back on the window: each face goes back to its place on the dieline.", target.display())).map_err(|e| t!("Could not save: {e}")),
+            let (mut app, runs) = App::headless(copy);
+            let mut said = Vec::new();
+            for (name, decals) in runs {
+                app.decals = decals;
+                let target = name.as_deref().map_or_else(|| target.clone(), |name| variant_path(&target, name));
+                let result = match kind {
+                    ExportKind::Psd => app.psd_message(&target),
+                    ExportKind::Ready => app.ready_message(&target),
+                    ExportKind::Atlas => app.atlas_psd().and_then(|bytes| std::fs::write(&target, bytes).map_err(|e| e.to_string())).map(|()| t!("Saved: {}. Draw on it, then drop it back on the window: each face goes back to its place on the dieline.", target.display())).map_err(|e| t!("Could not save: {e}")),
+                };
+                match result {
+                    Ok(message) => said.push(message),
+                    // 1 つでも書けなければ、そこで止める（書けた分は知らせる）。
+                    Err(message) => {
+                        said.push(message);
+                        return Err(said.join("\n"));
+                    }
+                }
             }
+            Ok(said.join("\n"))
         });
         self.export_job = Some(ExportJob { kind, path, started: std::time::Instant::now(), handle });
     }
@@ -271,15 +309,15 @@ impl App {
     }
 
     /// 書き出し専用の、画面を出さない作業用の App（別のスレッドで作る）。
-    fn headless(copy: ExportCopy) -> App {
+    fn headless(copy: ExportCopy) -> (App, Vec<Run>) {
         let mut app = App::new(&super::Initial { quiet: true, ..Default::default() });
         let (template, surface, _) = copy.dims.build();
         (app.dims, app.built_dims, app.template, app.surface) = (copy.dims, Some(copy.dims), template, surface);
         app.sheet = crate::art::make_sheet_art(&app.template);
-        (app.decals, app.finishes, app.bases, app.output) = (copy.decals, copy.finishes, copy.bases, copy.output);
+        (app.finishes, app.bases, app.output) = (copy.finishes, copy.bases, copy.output);
         app.file.path = copy.project;
         app.refit_bases();
-        app
+        (app, copy.runs)
     }
 
     /// 型紙の PSD を書き、知らせる文を返す。

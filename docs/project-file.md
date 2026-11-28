@@ -327,6 +327,35 @@ X（フォルダ）をやめる理由: 利点は「素材を外のアプリで�
 - 同じ日に、加工のレイヤー（箔押し）を `[[finish]]`（`id`、`kind = "foil"`、`foil`、`link`（形を借りる柄のレイヤーの印）、`name`、`hidden`）に書くようにした。知らない種類は外して知らせる。同じ日に、エンボス（`kind = "emboss"`、`height`、`deboss`、`edge`）と、箔のうねり（`wave`）を足した。
 - 同じ日に、調整の種類 `curves`（`points` に入力と出力の組）、`exposure`（`exposure` 100 倍、`offset` 1000 倍、`gamma` 100 倍）、`vibrance`（`vibrance`、`saturation`）、`color_balance`（`shadows`、`midtones`、`highlights` に 3 つずつ、`preserve`）、`black_white`（`weights` に 6 つ）、`photo_filter`（`color`、`density`、`preserve`）、`posterize`（`levels`）、`threshold`（`level`）、`gradient_map`（`from`、`to`、`reverse`）を足した。
 
+### バリエーション（2026-11-28）
+
+- 同じ型の中で、レイヤーの表示・非表示と中身だけを変えた版（日本向けと EU 向け など）を、`[[variant]]`（`id`、`name`）として書く。決めた理由は 「バリエーションとシリーズの検討」（設計の文書）。
+- 中身は、共通の並び（`[[decal]]`）との違いだけ。`[[variant.layer]]` に、`layer`（レイヤーの `id`）と、変えたものだけ: `hidden`、中身（`asset`、`builtin`、`text`、`shape` のどれか 1 つ。`[[decal]]` と同じ形）。
+- `[[decal]]` には、共通の状態を書く。開いていたバリエーションは `active_variant`（共通なら書かない）。
+- 位置、大きさ、向き、調整、マスク、名前、並びは、バリエーションごとには持たない（変えると全部に効く）。新しいレイヤーは共通に入る。
+- 読むとき、壊れた印や重なった印のバリエーション、ないレイヤーを指す上書きは外して知らせる。ない素材を指す上書きは、ファイルが壊れているとして読まない。
+- 足すだけなので、形式の版は 1 のまま。
+
+```toml
+active_variant = 2
+
+[[variant]]
+id = 1
+name = "日本向け"
+
+[[variant]]
+id = 2
+name = "EU 向け"
+
+[[variant.layer]]
+layer = 5
+hidden = true
+
+[[variant.layer]]
+layer = 7
+text = { text = "Made in Japan", font = "Noto Sans", size = 3.0, color = "#000000", leading = 1.4 }
+```
+
 ### 設定のテキストの例
 
 ```toml
