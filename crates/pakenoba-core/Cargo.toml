@@ -20,3 +20,5 @@ toml = "1"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # 素材のファイルの、中身の印（SHA-256）。
 sha2 = "0.11"
+# 表示データの QR コード（Project Nayuki の実装。MIT、依存なし）。
+qrcodegen = "1.8"

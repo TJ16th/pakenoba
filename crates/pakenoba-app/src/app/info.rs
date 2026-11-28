@@ -30,10 +30,12 @@ fn kind_label(kind: FieldKind) -> &'static str {
         FieldKind::Barcode(Symbology::Ean13) => "JAN/EAN-13",
         FieldKind::Barcode(Symbology::Ean8) => "JAN/EAN-8",
         FieldKind::Barcode(Symbology::UpcA) => "UPC-A",
+        FieldKind::Qr => t!("QR code"),
+        FieldKind::Marks => t!("Marks"),
     }
 }
 
-const KINDS: [FieldKind; 4] = [FieldKind::Text, FieldKind::Barcode(Symbology::Ean13), FieldKind::Barcode(Symbology::Ean8), FieldKind::Barcode(Symbology::UpcA)];
+const KINDS: [FieldKind; 6] = [FieldKind::Text, FieldKind::Barcode(Symbology::Ean13), FieldKind::Barcode(Symbology::Ean8), FieldKind::Barcode(Symbology::UpcA), FieldKind::Qr, FieldKind::Marks];
 
 /// CSV を読む（二重引用符で囲んだ値、その中の二重引用符 2 つ、値の中の改行に対応）。先頭の BOM は読み飛ばす。
 pub(super) fn parse_csv(text: &str) -> Vec<Vec<String>> {
@@ -98,7 +100,8 @@ impl App {
             let slot = art.slot.clone();
             let rows: Vec<InfoField> = rows.into_iter().cloned().collect();
             let refs: Vec<&InfoField> = rows.iter().collect();
-            let fresh = crate::infoblock::render(&mut self.fonts, &slot, &refs, size, SCREEN_PPM, SCREEN_MAX_PIXELS);
+            let assets = &self.assets;
+            let fresh = crate::infoblock::render(&mut self.fonts, &slot, &refs, &mut |name, long| mark_art(assets, name, long), size, SCREEN_PPM, SCREEN_MAX_PIXELS);
             self.decals[index].picture = Picture::Info(Arc::new(fresh));
             self.art_dirty = true;
             self.back_dirty = true;
@@ -203,6 +206,11 @@ impl App {
                 ui.horizontal(|ui| {
                     changed |= super::kit::number(ui, 70.0, &mut slot.min_size, pakenoba_core::info::INFO_SIZE, " mm").on_hover_text(t!("When the contents do not fit, the text is made smaller, but never below this size (legal labels have a minimum size)")).changed();
                     ui.weak(format!("≈ {:.1} pt", slot.min_size * 72.0 / 25.4));
+                });
+                ui.end_row();
+                ui.label(t!("Mark height"));
+                ui.horizontal(|ui| {
+                    changed |= super::kit::number(ui, 70.0, &mut slot.mark_size, pakenoba_core::info::MARK_SIZE, " mm").on_hover_text(t!("The height of the marks in this block. Each mark has its own minimum (CE: 5 mm)")).changed();
                 });
                 ui.end_row();
                 ui.label(t!("Color"));
@@ -356,12 +364,23 @@ impl App {
                         }
                     });
                 });
-                let hint = match field.kind {
-                    FieldKind::Text => t!("Value"),
-                    FieldKind::Barcode(_) => t!("Number (the check digit is added when left out)"),
-                };
-                let edit = if matches!(field.kind, FieldKind::Text) { egui::TextEdit::multiline(&mut field.value).desired_rows(1) } else { egui::TextEdit::singleline(&mut field.value) };
-                changed |= ui.add(edit.desired_width(f32::INFINITY).hint_text(hint)).changed();
+                if field.kind == FieldKind::Marks {
+                    changed |= self.marks_editor(ui, i, &mut field.value);
+                } else {
+                    let hint = match field.kind {
+                        FieldKind::Barcode(_) => t!("Number (the check digit is added when left out)"),
+                        FieldKind::Qr => t!("URL or text"),
+                        _ => t!("Value"),
+                    };
+                    let edit = if matches!(field.kind, FieldKind::Text) { egui::TextEdit::multiline(&mut field.value).desired_rows(1) } else { egui::TextEdit::singleline(&mut field.value) };
+                    changed |= ui.add(edit.desired_width(f32::INFINITY).hint_text(hint)).changed();
+                }
+                if field.kind == FieldKind::Qr
+                    && !field.value.trim().is_empty()
+                    && let Err(e) = pakenoba_core::info::qr(&field.value)
+                {
+                    ui.colored_label(ui.visuals().warn_fg_color, e);
+                }
                 if let FieldKind::Barcode(symbology) = field.kind
                     && !field.value.trim().is_empty()
                 {
@@ -413,6 +432,55 @@ impl App {
             }
             self.refresh_info();
         }
+    }
+
+    /// 表示マークの項目の値の編集: 並んだマーク（✕ で外す）と、素材から足すメニュー、公式の入手先。変えたら真。
+    fn marks_editor(&mut self, ui: &mut egui::Ui, index: usize, value: &mut String) -> bool {
+        let mut names = pakenoba_core::info::mark_names(value);
+        let mut changed = false;
+        ui.horizontal_wrapped(|ui| {
+            let mut remove = None;
+            for (k, name) in names.iter().enumerate() {
+                let found = mark_art(&self.assets, name, 64.0).is_some();
+                let text = if found { format!("{name}  ✕") } else { format!("⚠ {name}  ✕") };
+                let chip = ui.add(egui::Button::new(text).small());
+                let chip = if found { chip.on_hover_text(t!("Click to remove")) } else { chip.on_hover_text(t!("Not in the assets. Add the official artwork to the assets with this name.")) };
+                if chip.clicked() {
+                    remove = Some(k);
+                }
+            }
+            if let Some(k) = remove {
+                names.remove(k);
+                changed = true;
+            }
+            // 素材（取り込んだ画像と SVG）から足す。
+            let choices: Vec<String> = (0..self.assets.len()).filter(|&a| !self.assets[a].bundled && matches!(self.assets[a].picture, Picture::Image { .. })).map(|a| self.asset_title(a)).filter(|t| !names.contains(t)).collect();
+            egui::ComboBox::from_id_salt(("info-marks", index)).selected_text(t!("Add a mark")).width(120.0).show_ui(ui, |ui| {
+                if choices.is_empty() {
+                    ui.weak(t!("No artwork in the assets yet. Drop the official mark files (SVG is best) into the window first."));
+                }
+                for title in choices {
+                    if ui.selectable_label(false, &title).clicked() {
+                        names.push(title);
+                        changed = true;
+                    }
+                }
+            });
+        });
+        egui::CollapsingHeader::new(t!("Where to get the official marks")).id_salt(("info-mark-sources", index)).show(ui, |ui| {
+            ui.weak(t!("PAKENOBA does not include these marks: their exact shapes come from the official artwork, and most may only be used on products that meet the rules. Download them, then drop them into the window to add them to the assets."));
+            for (mark, url, rule) in pakenoba_core::info::MARK_SOURCES {
+                ui.horizontal_wrapped(|ui| {
+                    ui.hyperlink_to(pakenoba_i18n::tr(mark), url);
+                    ui.weak(pakenoba_i18n::tr(rule));
+                });
+            }
+            ui.weak(t!("China CCC is not listed: the CCC mark may only be printed after applying to the certification body."));
+        });
+        if changed {
+            *value = names.join("\n");
+        }
+        changed
     }
 
     /// 表示の工程の右の欄: 表示枠の一覧と、選んだ枠の設定。
@@ -525,6 +593,24 @@ impl App {
     }
 }
 
+/// 表示マークの絵を、素材から引く（素材の見出しか名前で。大文字と小文字は区別しない）。
+/// SVG の素材は、ほしい細かさで描き直す。
+pub(super) fn mark_art(assets: &[super::assets::Asset], name: &str, long: f32) -> crate::infoblock::MarkArt {
+    let wanted = name.trim().to_lowercase();
+    let asset = assets.iter().find(|a| {
+        let title = a.stored.as_ref().and_then(|s| s.label.clone()).unwrap_or_else(|| super::assets::tidy_name(&a.name));
+        title.to_lowercase() == wanted || a.name.to_lowercase() == wanted || std::path::Path::new(&a.name).file_stem().is_some_and(|s| s.to_string_lossy().to_lowercase() == wanted)
+    })?;
+    let Picture::Image { w, h, rgba, vector } = &asset.picture else { return None };
+    if *vector
+        && let Some(svg) = crate::vector::svg_of(rgba)
+        && let Ok((w, h, fine)) = crate::vector::decode_svg_long(svg.as_bytes(), long.clamp(64.0, 4096.0))
+    {
+        return Some((w, h, Arc::new(fine)));
+    }
+    Some((*w, *h, rgba.clone()))
+}
+
 /// 流し込みの結果を知らせる文。
 pub(super) fn import_message(done: &Imported) -> String {
     let mut message = t!("Imported {} value(s)", done.values);
@@ -630,7 +716,7 @@ mod tests {
         eprintln!("used {} overflow {} notes {:?}", art.used_size, art.overflow, art.notes);
         let rows: Vec<InfoField> = art.slot.pick(&app.info).into_iter().cloned().collect();
         let refs: Vec<&InfoField> = rows.iter().collect();
-        let big = crate::infoblock::render(&mut app.fonts, &art.slot, &refs, [70.0, 95.0], 8.0, 1e8);
+        let big = crate::infoblock::render(&mut app.fonts, &art.slot, &refs, &mut |_, _| None, [70.0, 95.0], 8.0, 1e8);
         let mut flat = big.rgba.to_vec();
         for p in flat.chunks_exact_mut(4) {
             let a = p[3] as u32;
@@ -643,5 +729,33 @@ mod tests {
         let project = app.project().unwrap();
         let file = std::fs::File::create("/tmp/info.pknb").unwrap();
         project.write(std::io::BufWriter::new(file)).unwrap();
+    }
+
+    #[test]
+    fn svgの素材をマークとして細かく描く() {
+        let mut app = App::new(&super::super::Initial::default());
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><rect x="1" y="1" width="38" height="18" rx="3" fill="none" stroke="#000" stroke-width="2"/><circle cx="10" cy="10" r="5" fill="#000"/><circle cx="30" cy="10" r="5" fill="#000"/></svg>"##;
+        let picture = super::super::decode_image(svg).unwrap();
+        app.assets.push(super::super::assets::Asset { name: "Sample.svg".into(), picture, size: [40.0, 20.0], thumb: None, bundled: false, stored: None });
+        let (w, h, _) = mark_art(&app.assets, "sample", 800.0).expect("ファイル名でも見つかる");
+        assert_eq!((w, h), (800, 400), "SVG は、ほしい細かさで描き直す");
+        assert!(mark_art(&app.assets, "nothing", 100.0).is_none());
+
+        app.info.fields.push(InfoField { key: "support".into(), label: "サポート".into(), value: "https://example.com/support".into(), kind: FieldKind::Qr });
+        app.info.fields.push(InfoField { key: "marks".into(), label: "マーク".into(), value: "Sample\nSample".into(), kind: FieldKind::Marks });
+        let index = app.add_info_block(None, Some(InfoSlot { mark_size: 7.0, ..InfoSlot::default() }), Some([60.0, 45.0]));
+        let Picture::Info(art) = &app.decals[index].picture else { panic!() };
+        assert!(art.notes.is_empty(), "{:?}", art.notes);
+        if std::env::var_os("PAKENOBA_SAMPLE").is_some() {
+            let mut flat = art.rgba.to_vec();
+            for p in flat.chunks_exact_mut(4) {
+                let a = p[3] as u32;
+                for c in p.iter_mut().take(3) {
+                    *c = ((*c as u32 * a + 255 * (255 - a)) / 255) as u8;
+                }
+                p[3] = 255;
+            }
+            std::fs::write("/tmp/info_marks.png", super::super::outputs::png_bytes(art.w as u32, art.h as u32, &flat).unwrap()).unwrap();
+        }
     }
 }

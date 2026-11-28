@@ -165,7 +165,7 @@ fn shrink(w: usize, h: usize, rgba: &[u8], max: usize) -> (usize, usize, Vec<u8>
 
 /// 表示枠の設定の JSON。
 pub(super) fn slot_json(slot: &pakenoba_core::info::InfoSlot) -> Value {
-    json!({ "fields": slot.fields, "title": slot.title, "font": slot.font, "text_size": slot.size, "min_size": slot.min_size, "frame": slot.frame, "color": hex(slot.color) })
+    json!({ "fields": slot.fields, "title": slot.title, "font": slot.font, "text_size": slot.size, "min_size": slot.min_size, "frame": slot.frame, "mark_size": slot.mark_size, "color": hex(slot.color) })
 }
 
 /// 表示枠の設定に、引数の値を重ねる。
@@ -188,6 +188,10 @@ fn merge_slot(mut slot: pakenoba_core::info::InfoSlot, args: &Value) -> Result<p
         slot.min_size = (v as f32).clamp(*range.start(), *range.end());
     }
     slot.min_size = slot.min_size.min(slot.size);
+    if let Some(v) = args.get("mark_size").and_then(Value::as_f64) {
+        let range = pakenoba_core::info::MARK_SIZE;
+        slot.mark_size = (v as f32).clamp(*range.start(), *range.end());
+    }
     if let Some(frame) = args.get("frame").and_then(Value::as_bool) {
         slot.frame = frame;
     }
@@ -556,7 +560,7 @@ impl App {
                     };
                     let kind = match args.get("kind").and_then(Value::as_str) {
                         None => pakenoba_core::info::FieldKind::Text,
-                        Some(k) => pakenoba_core::info::FieldKind::from_name(k).ok_or_else(|| t!("\"kind\" is text, ean13, ean8 or upca").to_owned())?,
+                        Some(k) => pakenoba_core::info::FieldKind::from_name(k).ok_or_else(|| t!("\"kind\" is text, ean13, ean8, upca, qr or marks").to_owned())?,
                     };
                     let value = args.get("value").and_then(Value::as_str).unwrap_or_default().to_owned();
                     let field = pakenoba_core::info::InfoField { key: key.clone(), label: if label.is_empty() { key.clone() } else { label }, value: String::new(), kind };

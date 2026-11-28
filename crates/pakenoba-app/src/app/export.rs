@@ -164,7 +164,8 @@ impl App {
                 let (slot, size) = (art.slot.clone(), self.decals[index].decal.size);
                 let rows: Vec<_> = slot.pick(&self.info).into_iter().cloned().collect();
                 let refs: Vec<_> = rows.iter().collect();
-                let sharp = crate::infoblock::render(&mut self.fonts, &slot, &refs, size, ppm, crate::text::EXPORT_MAX_PIXELS);
+                let assets = &self.assets;
+                let sharp = crate::infoblock::render(&mut self.fonts, &slot, &refs, &mut |name, long| super::info::mark_art(assets, name, long), size, ppm, crate::text::EXPORT_MAX_PIXELS);
                 let old = std::mem::replace(&mut self.decals[index].picture, Picture::Info(std::sync::Arc::new(sharp)));
                 kept.push((index, old));
             }

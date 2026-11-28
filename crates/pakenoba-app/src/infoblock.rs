@@ -5,6 +5,7 @@
 //!   （勝手にそれより小さくはしない。法定の表示の文字の大きさには、下限があるため）。
 //! - バーコードは、右の列の幅に収まる大きさで、ベクターで描く。100 % の 80 % を下回ったら知らせる。
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use pakenoba_core::info::{Barcode, FieldKind, InfoField, InfoSlot, MODULE_MM, barcode, symbology_label};
@@ -54,7 +55,16 @@ enum Draw {
     Fill(Rect),
     /// 白く塗る四角（バーコードの下地。紙に色があっても読めるように）。
     White(Rect),
+    /// 塗る形（mm。隣り合う四角を 1 つの形にして、つなぎ目に隙間が出ないように）。
+    Path(BezPath),
+    /// 絵（表示マーク）。RGBA（アルファは乗算なし）を、四角（mm）に収める。
+    Image { w: usize, h: usize, rgba: Arc<Vec<u8>>, rect: Rect },
 }
+
+/// 表示マークの絵（名前から引いたもの。ないものは None）。
+pub type MarkArt = Option<(usize, usize, Arc<Vec<u8>>)>;
+/// 表示マークの名前から絵を引く（2 つめは、ほしい長い辺の画素の数）。
+pub type MarkLookup<'a> = &'a mut dyn FnMut(&str, f32) -> MarkArt;
 
 /// 組んだ結果。
 struct Plan {
@@ -78,7 +88,7 @@ fn lay(fonts: &mut Fonts, spec: &TextSpec) -> Result<(Vec<BezPath>, Rect, f32, f
 }
 
 /// 文字の大きさ `s` で組む。
-fn plan(fonts: &mut Fonts, slot: &InfoSlot, rows: &[&InfoField], size: [f32; 2], s: f32) -> Result<Plan, String> {
+fn plan(fonts: &mut Fonts, slot: &InfoSlot, rows: &[&InfoField], marks: &HashMap<String, MarkArt>, size: [f32; 2], s: f32) -> Result<Plan, String> {
     let pad = s * 0.35;
     let gap = s * 0.8;
     let inner = (size[0] - pad * 2.0).max(s);
@@ -132,6 +142,17 @@ fn plan(fonts: &mut Fonts, slot: &InfoSlot, rows: &[&InfoField], size: [f32; 2],
                     content = content.max(h);
                 }
             },
+            FieldKind::Qr if !row.value.trim().is_empty() => match pakenoba_core::info::qr(&row.value) {
+                Ok(code) => {
+                    let h = qr_modules(&mut draws, &mut notes, &code, value_x, top + pad, value_w);
+                    content = content.max(h);
+                }
+                Err(e) => notes.push(format!("{}: {e}", row.label.trim())),
+            },
+            FieldKind::Marks => {
+                let h = mark_row(&mut draws, &mut notes, marks, &row.value, slot.mark_size, value_x, top + pad, value_w);
+                content = content.max(h);
+            }
             _ if !row.value.trim().is_empty() => {
                 let (outlines, area, _, h) = lay(fonts, &spec(slot, row.value.trim_end(), s, value_w, TextAlign::Left))?;
                 draws.push(Draw::Text { outlines, area, x: value_x, y: top + pad });
@@ -152,6 +173,66 @@ fn plan(fonts: &mut Fonts, slot: &InfoSlot, rows: &[&InfoField], size: [f32; 2],
         draws.push(Draw::Fill(Rect::new(x - LINE / 2.0, first_row as f64, x + LINE / 2.0, y as f64)));
     }
     Ok(Plan { height: y, draws, notes })
+}
+
+/// QR コードを (x, y) から、幅 `width` に収めて置き、高さ（mm）を返す。モジュールは 0.5 mm まで、全体は 25 mm まで。
+fn qr_modules(draws: &mut Vec<Draw>, notes: &mut Vec<String>, code: &pakenoba_core::info::Qr, x: f32, y: f32, width: f32) -> f32 {
+    let total = (code.size + 2 * pakenoba_core::info::QR_QUIET) as f32;
+    let module = (width / total).min(0.5).min(25.0 / total);
+    if module < 0.25 {
+        notes.push(t!("The QR code modules are {:.2} mm; 0.25 mm or more scans more reliably. Make the info block wider or shorten the text.", module));
+    }
+    let side = total * module;
+    draws.push(Draw::White(Rect::new(x as f64, y as f64, (x + side) as f64, (y + side) as f64)));
+    let origin = [x + pakenoba_core::info::QR_QUIET as f32 * module, y + pakenoba_core::info::QR_QUIET as f32 * module];
+    // 行ごとに、続いた黒いモジュールを 1 つの四角にまとめ、全体を 1 つの形として塗る（行のつなぎ目に隙間が出ないように）。
+    let mut path = BezPath::new();
+    for row in 0..code.size {
+        let mut col = 0;
+        while col < code.size {
+            if !code.modules[row * code.size + col] {
+                col += 1;
+                continue;
+            }
+            let start = col;
+            while col < code.size && code.modules[row * code.size + col] {
+                col += 1;
+            }
+            let (x0, y0) = (origin[0] + start as f32 * module, origin[1] + row as f32 * module);
+            let x1 = origin[0] + col as f32 * module;
+            let y1 = y0 + module;
+            path.move_to((x0 as f64, y0 as f64));
+            path.line_to((x1 as f64, y0 as f64));
+            path.line_to((x1 as f64, y1 as f64));
+            path.line_to((x0 as f64, y1 as f64));
+            path.close_path();
+        }
+    }
+    draws.push(Draw::Path(path));
+    side
+}
+
+/// 表示マークを (x, y) から、幅 `width` で折り返して並べ、高さ（mm）を返す。
+#[allow(clippy::too_many_arguments)]
+fn mark_row(draws: &mut Vec<Draw>, notes: &mut Vec<String>, marks: &HashMap<String, MarkArt>, value: &str, height: f32, x: f32, y: f32, width: f32) -> f32 {
+    let gap = height * 0.35;
+    let (mut cx, mut cy) = (x, y);
+    let mut used = 0.0f32;
+    for name in pakenoba_core::info::mark_names(value) {
+        let Some(Some((w, h, rgba))) = marks.get(&name) else {
+            notes.push(t!("The mark \"{}\" is not in the assets. Add the official artwork to the assets with this name.", name));
+            continue;
+        };
+        let mark_w = height * *w as f32 / (*h).max(1) as f32;
+        if cx > x && cx + mark_w > x + width {
+            cx = x;
+            cy += height + gap;
+        }
+        draws.push(Draw::Image { w: *w, h: *h, rgba: rgba.clone(), rect: Rect::new(cx as f64, cy as f64, (cx + mark_w) as f64, (cy + height) as f64) });
+        cx += mark_w + gap;
+        used = cy - y + height;
+    }
+    used
 }
 
 /// 見出しが列の幅より長く、折り返しが要るか。
@@ -208,7 +289,17 @@ fn bars(draws: &mut Vec<Draw>, notes: &mut Vec<String>, fonts: &mut Fonts, slot:
 }
 
 /// 表示枠を描く。`ppm` は 1 mm あたりの画素。絵が `max_pixels` を超えるときは、細かさを落とす。
-pub fn render(fonts: &mut Fonts, slot: &InfoSlot, rows: &[&InfoField], size: [f32; 2], ppm: f32, max_pixels: f32) -> InfoArt {
+pub fn render(fonts: &mut Fonts, slot: &InfoSlot, rows: &[&InfoField], lookup: MarkLookup, size: [f32; 2], ppm: f32, max_pixels: f32) -> InfoArt {
+    // 表示マークの絵は、先に 1 回だけ引いておく（大きさを探す間に、何度も描き直さないように）。
+    let mut marks: HashMap<String, MarkArt> = HashMap::new();
+    for row in rows.iter().filter(|r| r.kind == FieldKind::Marks) {
+        for name in pakenoba_core::info::mark_names(&row.value) {
+            if let std::collections::hash_map::Entry::Vacant(slot_for) = marks.entry(name) {
+                let art = lookup(slot_for.key(), slot.mark_size * ppm * 3.0);
+                slot_for.insert(art);
+            }
+        }
+    }
     let size = [size[0].max(1.0), size[1].max(1.0)];
     let mut notes = Vec::new();
     // 入る、いちばん大きい文字の大きさを探す（大きさの上限から、下限まで）。
@@ -216,16 +307,16 @@ pub fn render(fonts: &mut Fonts, slot: &InfoSlot, rows: &[&InfoField], size: [f3
     let low = slot.min_size.min(top);
     let mut chosen: Option<(f32, Plan)> = None;
     let mut overflow = false;
-    match plan(fonts, slot, rows, size, top) {
+    match plan(fonts, slot, rows, &marks, size, top) {
         Ok(p) if p.height <= size[1] + 1e-3 => chosen = Some((top, p)),
         Ok(_) => {
             let (mut lo, mut hi) = (low, top);
-            match plan(fonts, slot, rows, size, low) {
+            match plan(fonts, slot, rows, &marks, size, low) {
                 Ok(p) if p.height <= size[1] + 1e-3 => {
                     chosen = Some((low, p));
                     for _ in 0..10 {
                         let mid = (lo + hi) / 2.0;
-                        match plan(fonts, slot, rows, size, mid) {
+                        match plan(fonts, slot, rows, &marks, size, mid) {
                             Ok(p) if p.height <= size[1] + 1e-3 => {
                                 lo = mid;
                                 chosen = Some((mid, p));
@@ -280,7 +371,11 @@ pub fn render(fonts: &mut Fonts, slot: &InfoSlot, rows: &[&InfoField], size: [f3
     ctx.set_paint(color::OpaqueColor::<color::Srgb>::from_rgb8(slot.color[0], slot.color[1], slot.color[2]));
     for draw in &draws {
         match draw {
-            Draw::White(_) => {}
+            Draw::White(_) | Draw::Image { .. } => {}
+            Draw::Path(path) => {
+                ctx.set_transform(Affine::scale(k));
+                ctx.fill_path(path);
+            }
             Draw::Fill(rect) => {
                 ctx.set_transform(Affine::scale(k));
                 ctx.fill_rect(rect);
@@ -295,7 +390,7 @@ pub fn render(fonts: &mut Fonts, slot: &InfoSlot, rows: &[&InfoField], size: [f3
     }
     let mut pixmap = Pixmap::new(w as u16, h as u16);
     ctx.render(&mut pixmap, &mut Resources::new());
-    let rgba: Vec<u8> = pixmap
+    let mut rgba: Vec<u8> = pixmap
         .data_as_u8_slice()
         .chunks_exact(4)
         .flat_map(|p| {
@@ -308,7 +403,63 @@ pub fn render(fonts: &mut Fonts, slot: &InfoSlot, rows: &[&InfoField], size: [f3
             }
         })
         .collect();
+    // 表示マークの絵を重ねる。
+    for draw in &draws {
+        if let Draw::Image { w: sw, h: sh, rgba: src, rect } = draw {
+            over(&mut rgba, w, h, src, *sw, *sh, [rect.x0 as f32 * ppm, rect.y0 as f32 * ppm, rect.x1 as f32 * ppm, rect.y1 as f32 * ppm]);
+        }
+    }
     InfoArt { slot: slot.clone(), rows: rows.iter().map(|r| (*r).clone()).collect(), size_mm: size, w, h, rgba: Arc::new(rgba), used_size, overflow, notes }
+}
+
+/// 絵 `src` を、`dst` の四角（画素。左、上、右、下）に縮めて（広げて）重ねる。どちらも、アルファは乗算なし。
+#[allow(clippy::too_many_arguments)]
+fn over(dst: &mut [u8], dw: usize, dh: usize, src: &[u8], sw: usize, sh: usize, rect: [f32; 4]) {
+    if sw == 0 || sh == 0 || src.len() < sw * sh * 4 {
+        return;
+    }
+    let (x0, y0) = (rect[0].round() as i64, rect[1].round() as i64);
+    let (tw, th) = (((rect[2] - rect[0]).round() as i64).max(1), ((rect[3] - rect[1]).round() as i64).max(1));
+    for ty in 0..th {
+        let py = y0 + ty;
+        if py < 0 || py >= dh as i64 {
+            continue;
+        }
+        let sy0 = (ty as f32 * sh as f32 / th as f32) as usize;
+        let sy1 = (((ty + 1) as f32 * sh as f32 / th as f32).ceil() as usize).clamp(sy0 + 1, sh);
+        for tx in 0..tw {
+            let px = x0 + tx;
+            if px < 0 || px >= dw as i64 {
+                continue;
+            }
+            let sx0 = (tx as f32 * sw as f32 / tw as f32) as usize;
+            let sx1 = (((tx + 1) as f32 * sw as f32 / tw as f32).ceil() as usize).clamp(sx0 + 1, sw);
+            let (mut sum, mut n) = ([0u32; 4], 0u32);
+            for sy in sy0..sy1 {
+                for sx in sx0..sx1 {
+                    let p = &src[(sy * sw + sx) * 4..][..4];
+                    let a = p[3] as u32;
+                    for c in 0..3 {
+                        sum[c] += p[c] as u32 * a;
+                    }
+                    sum[3] += a;
+                    n += 1;
+                }
+            }
+            if sum[3] == 0 {
+                continue;
+            }
+            let sa = sum[3] as f32 / n as f32 / 255.0;
+            let d = &mut dst[(py as usize * dw + px as usize) * 4..][..4];
+            let da = d[3] as f32 / 255.0;
+            let oa = sa + da * (1.0 - sa);
+            for c in 0..3 {
+                let sc = sum[c] as f32 / sum[3] as f32;
+                d[c] = ((sc * sa + d[c] as f32 * da * (1.0 - sa)) / oa.max(1e-6)).round().clamp(0.0, 255.0) as u8;
+            }
+            d[3] = (oa * 255.0).round() as u8;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -335,14 +486,14 @@ mod tests {
         let data = data();
         let slot = InfoSlot { size: 3.0, min_size: 1.5, ..InfoSlot::default() };
         let rows = slot.pick(&data);
-        let roomy = render(&mut fonts, &slot, &rows, [90.0, 90.0], 8.0, 1e8);
+        let roomy = render(&mut fonts, &slot, &rows, &mut |_, _| None, [90.0, 90.0], 8.0, 1e8);
         assert!(!roomy.overflow && (roomy.used_size - 3.0).abs() < 1e-3, "{} {:?}", roomy.used_size, roomy.notes);
         assert_eq!((roomy.w, roomy.h), (720, 720));
         assert!(roomy.rgba.chunks_exact(4).filter(|p| p[3] > 128).count() > 2000, "何か描かれている");
         // バーコードの行は 29 mm ほどあるので、文字の行だけが縮む。
-        let tight = render(&mut fonts, &slot, &rows, [90.0, 60.0], 8.0, 1e8);
+        let tight = render(&mut fonts, &slot, &rows, &mut |_, _| None, [90.0, 60.0], 8.0, 1e8);
         assert!(!tight.overflow && tight.used_size < 3.0 && tight.used_size >= 1.5, "{} {:?}", tight.used_size, tight.notes);
-        let tiny = render(&mut fonts, &slot, &rows, [40.0, 15.0], 8.0, 1e8);
+        let tiny = render(&mut fonts, &slot, &rows, &mut |_, _| None, [40.0, 15.0], 8.0, 1e8);
         assert!(tiny.overflow && (tiny.used_size - 1.5).abs() < 1e-3 && !tiny.notes.is_empty());
         // 狭い枠のバーコードは、80 % を下回るので知らせる。
         assert!(tiny.notes.iter().any(|n| n.contains("80%")), "{:?}", tiny.notes);
@@ -358,7 +509,33 @@ mod tests {
         let mut data = data();
         data.field_mut("jan").unwrap().value = "4901234567890".to_owned();
         let slot = InfoSlot { fields: vec!["jan".into()], ..InfoSlot::default() };
-        let art = render(&mut fonts, &slot, &slot.pick(&data), [60.0, 40.0], 8.0, 1e8);
+        let art = render(&mut fonts, &slot, &slot.pick(&data), &mut |_, _| None, [60.0, 40.0], 8.0, 1e8);
         assert!(art.notes.iter().any(|n| n.contains('4')), "{:?}", art.notes);
+    }
+
+    #[test]
+    fn qrコードとマークを描き_ないマークを知らせる() {
+        let mut fonts = Fonts::default();
+        if fonts.families().is_empty() {
+            return;
+        }
+        let mut data = pakenoba_core::info::InfoData::default();
+        data.fields.push(InfoField { key: "support".into(), label: "Support".into(), value: "https://example.com/support".into(), kind: FieldKind::Qr });
+        data.fields.push(InfoField { key: "marks".into(), label: "Marks".into(), value: "CE\nNothing".into(), kind: FieldKind::Marks });
+        let slot = InfoSlot { mark_size: 6.0, frame: false, ..InfoSlot::default() };
+        // 赤い 2:1 の絵を「CE」として渡す。
+        let mut asked = Vec::new();
+        let mut lookup = |name: &str, _long: f32| {
+            asked.push(name.to_owned());
+            (name == "CE").then(|| (20, 10, Arc::new([220, 0, 0, 255].repeat(200))))
+        };
+        let art = render(&mut fonts, &slot, &slot.pick(&data), &mut lookup, [60.0, 50.0], 8.0, 1e8);
+        assert_eq!(asked, ["CE", "Nothing"], "名前ごとに 1 回だけ引く");
+        assert!(art.notes.iter().any(|n| n.contains("Nothing")), "{:?}", art.notes);
+        let red = art.rgba.chunks_exact(4).filter(|p| p[0] > 200 && p[1] < 30 && p[3] > 200).count();
+        // 6 mm x 12 mm を 8 px/mm で描くと、48 x 96 画素ほど。
+        assert!((3500..=5500).contains(&red), "{red}");
+        let dark = art.rgba.chunks_exact(4).filter(|p| p[0] < 40 && p[3] > 200).count();
+        assert!(dark > 3000, "QR コードの黒いモジュール {dark}");
     }
 }

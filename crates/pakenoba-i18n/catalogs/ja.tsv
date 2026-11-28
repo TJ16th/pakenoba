@@ -1656,7 +1656,7 @@ blend	Color	カラー
 	When the contents do not fit, the text is made smaller, but never below this size (legal labels have a minimum size)	入らないときは文字を縮めますが、この大きさより小さくはしません（法定の表示には、文字の大きさの下限があります）
 	"fields" is a list of field keys	"fields" は項目の名前の並びです
 	"key" is missing	"key" がありません
-	"kind" is text, ean13, ean8 or upca	"kind" は text、ean13、ean8、upca のどれかです
+	"kind" is text, ean13, ean8, upca, qr or marks	"kind" は text、ean13、ean8、upca、qr、marks のどれかです
 	"preset" is appliance_jp or appliance_eu	"preset" は appliance_jp か appliance_eu です
 	"values" is an object of field keys and values	"values" は、項目の名前と値の組です
 	{} is not UTF-8 text. Save the CSV as UTF-8.	{} は UTF-8 の文字ではありません。CSV を UTF-8 で保存してください。
@@ -1702,3 +1702,26 @@ blend	Color	カラー
 	Check	確かめる
 	"paper" is A4 or A3, not "{other}"	"paper" は A4 か A3 です（"{other}" ではなく）
 	"width" is 1920 or 3840	"width" は 1920 か 3840 です
+	Add a mark	マークを追加
+	China CCC is not listed: the CCC mark may only be printed after applying to the certification body.	中国の CCC は入れていません。CCC マークは、認証機関に申請してからでないと刷れません。
+	Click to remove	押すと外します
+	Mark height	マークの高さ
+	Marks	表示マーク
+	No artwork in the assets yet. Drop the official mark files (SVG is best) into the window first.	素材にまだ絵がありません。先に、公式のマークのファイル（SVG がいちばん）をウィンドウに落としてください。
+	Not in the assets. Add the official artwork to the assets with this name.	素材にありません。公式の絵を、この名前で素材に足してください。
+	PAKENOBA does not include these marks: their exact shapes come from the official artwork, and most may only be used on products that meet the rules. Download them, then drop them into the window to add them to the assets.	これらのマークは PAKENOBA に入れていません。正しい形は公式の絵で決まり、多くは決まりを満たした製品にだけ付けられるためです。入手して、ウィンドウに落とせば素材に入ります。
+	QR code	QR コード
+	The QR code modules are {:.2} mm; 0.25 mm or more scans more reliably. Make the info block wider or shorten the text.	QR コードの 1 マスが {:.2} mm です。0.25 mm 以上あると読み取りやすくなります。表示枠を広げるか、文字を短くしてください。
+	The QR code text is empty	QR コードの文字が空です
+	The height of the marks in this block. Each mark has its own minimum (CE: 5 mm)	この枠のマークの高さ。マークごとに最小の大きさがあります（CE は 5 mm）
+	The mark "{}" is not in the assets. Add the official artwork to the assets with this name.	マーク「{}」が素材にありません。公式の絵を、この名前で素材に足してください。
+	The text is too long for a QR code	QR コードには長すぎる文字です
+	URL or text	URL か文字
+	Where to get the official marks	公式のマークの入手先
+	Only on products that meet the EU rules that require it. Keep the proportions; at least 5 mm high.	求める EU の決まりを満たした製品にだけ。比率を保ち、高さ 5 mm 以上。
+	Only on products that meet the UK rules that require it. Keep the proportions.	求める英国の決まりを満たした製品にだけ。比率を保つ。
+	Only a notified manufacturer or importer, after the required inspections. Shown with the company name and ratings.	届出をした製造・輸入事業者が、決められた検査のあとで。事業者名と定格と一緒に表示する。
+	Only on radio equipment that has the certification, with its number.	認証を受けた無線機器にだけ、番号と一緒に。
+	Required on packaging and batteries sold in Japan; follow METI's design guide.	日本で売る容器包装と電池に必要。経産省の様式に従う。
+	Optional for devices under the Supplier's Declaration of Conformity (47 CFR 2.1074).	SDoC（供給者適合宣言）の機器に、任意で付けられる（47 CFR 2.1074）。
+	識別表示（プラ、紙）、小形二次電池	識別表示（プラ、紙）、小形二次電池

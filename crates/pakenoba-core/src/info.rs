@@ -36,6 +36,10 @@ pub enum FieldKind {
     Text,
     /// バーコード（値は番号）。
     Barcode(Symbology),
+    /// QR コード（値は URL か文字）。
+    Qr,
+    /// 表示マーク（値は、素材の名前を 1 行に 1 つ）。
+    Marks,
 }
 
 impl FieldKind {
@@ -45,6 +49,8 @@ impl FieldKind {
             FieldKind::Barcode(Symbology::Ean13) => "ean13",
             FieldKind::Barcode(Symbology::Ean8) => "ean8",
             FieldKind::Barcode(Symbology::UpcA) => "upca",
+            FieldKind::Qr => "qr",
+            FieldKind::Marks => "marks",
         }
     }
 
@@ -54,6 +60,8 @@ impl FieldKind {
             "ean13" | "jan" => FieldKind::Barcode(Symbology::Ean13),
             "ean8" => FieldKind::Barcode(Symbology::Ean8),
             "upca" | "upc" => FieldKind::Barcode(Symbology::UpcA),
+            "qr" => FieldKind::Qr,
+            "marks" => FieldKind::Marks,
             _ => return None,
         })
     }
@@ -207,12 +215,17 @@ pub struct InfoSlot {
     pub color: [u8; 3],
     /// 枠線と、行の区切りの線を引く。
     pub frame: bool,
+    /// 表示マークの高さ（mm）。文字の大きさとは別に決める（マークには、決まりの最小の大きさがあるため。CE は 5 mm 以上）。
+    pub mark_size: f32,
 }
+
+/// 表示マークの高さ（mm）の範囲。
+pub const MARK_SIZE: RangeInclusive<f32> = 2.0..=60.0;
 
 impl Default for InfoSlot {
     fn default() -> Self {
         // 2.5 mm は約 7 ポイント。1.94 mm（5.5 ポイント）は、日本の食品表示の、小さい包装での下限。
-        InfoSlot { fields: Vec::new(), title: String::new(), font: String::new(), style: String::new(), size: 2.5, min_size: 1.94, color: [0, 0, 0], frame: true }
+        InfoSlot { fields: Vec::new(), title: String::new(), font: String::new(), style: String::new(), size: 2.5, min_size: 1.94, color: [0, 0, 0], frame: true, mark_size: 8.0 }
     }
 }
 
@@ -354,6 +367,46 @@ pub fn barcode(symbology: Symbology, input: &str) -> Result<Barcode, String> {
     Ok(Barcode { symbology, digits: digits.iter().map(|d| (b'0' + d) as char).collect(), modules, guard })
 }
 
+/// 作った QR コード。
+#[derive(Clone, Debug, PartialEq)]
+pub struct Qr {
+    /// 1 辺のモジュールの数（余白は含まない）。
+    pub size: usize,
+    /// モジュール（行ごと、真が黒）。
+    pub modules: Vec<bool>,
+}
+
+/// QR コードのまわりの余白（モジュールの数。規格の決まり）。
+pub const QR_QUIET: usize = 4;
+
+/// 文字から QR コードを作る（誤り訂正は M。汚れや印刷のかすれに、ある程度強い）。
+pub fn qr(text: &str) -> Result<Qr, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(t!("The QR code text is empty").to_owned());
+    }
+    let code = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium).map_err(|_| t!("The text is too long for a QR code").to_owned())?;
+    let size = code.size() as usize;
+    let modules = (0..size).flat_map(|y| (0..size).map(move |x| (x, y))).map(|(x, y)| code.get_module(x as i32, y as i32)).collect();
+    Ok(Qr { size, modules })
+}
+
+/// 表示マークの項目の値から、マーク（素材）の名前の並びを取り出す（改行、「,」「、」で区切る）。
+pub fn mark_names(value: &str) -> Vec<String> {
+    value.split(['\n', ',', '、']).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect()
+}
+
+/// 公式のマークの入手先（付属には入れていないマーク。決まりの図面は、ここから公式のファイルを取って素材に登録する）。
+/// (マーク, 入手先のページ, 付けてよい条件)。
+pub const MARK_SOURCES: [(&str, &str, &str); 6] = [
+    ("CE", "https://europa.eu/youreurope/business/product/ce-mark/index_en.htm", "Only on products that meet the EU rules that require it. Keep the proportions; at least 5 mm high."),
+    ("UKCA", "https://www.gov.uk/guidance/using-the-ukca-marking", "Only on products that meet the UK rules that require it. Keep the proportions."),
+    ("PSE", "https://www.meti.go.jp/policy/consumer/seian/denan/procedure_08.html", "Only a notified manufacturer or importer, after the required inspections. Shown with the company name and ratings."),
+    ("技適", "https://www.soumu.go.jp/soutsu/hokkaido/K/giteki.html", "Only on radio equipment that has the certification, with its number."),
+    ("識別表示（プラ、紙）、小形二次電池", "https://www.meti.go.jp/policy/recycle/main/data/mark/index.html", "Required on packaging and batteries sold in Japan; follow METI's design guide."),
+    ("FCC", "https://www.federalregister.gov/documents/2017/11/02/2017-23217/authorization-of-radiofrequency-equipment", "Optional for devices under the Supplier's Declaration of Conformity (47 CFR 2.1074)."),
+];
+
 pub fn symbology_label(symbology: Symbology) -> &'static str {
     match symbology {
         Symbology::Ean13 => "JAN/EAN-13",
@@ -417,6 +470,21 @@ mod tests {
         data.fields.push(InfoField { key: "rated_power".into(), label: String::new(), value: String::new(), kind: FieldKind::Text });
         assert_eq!(data.new_key("Rated power"), "rated_power_2");
         assert!(valid_key("eu_contact") && !valid_key("EU") && !valid_key("1a") && !valid_key(""));
+    }
+
+    #[test]
+    fn qrコードとマークの名前() {
+        let code = qr("https://example.com/support").unwrap();
+        // 27 バイトは、誤り訂正 M の版 2（26 バイトまで）に入らないので版 3（29 x 29）。
+        assert_eq!(code.size, 29);
+        assert_eq!(code.modules.len(), 29 * 29);
+        // 角の位置合わせの模様（左上の 7 x 7 の外枠は黒、その内側の 1 周は白）。
+        assert!(code.modules[0] && code.modules[6] && code.modules[6 * 29] && !code.modules[29 + 1]);
+        assert!(qr("  ").is_err());
+        assert!(qr(&"x".repeat(5000)).is_err());
+        assert_eq!(mark_names("CE\nUKCA, PSE、 \n"), ["CE", "UKCA", "PSE"]);
+        assert_eq!(FieldKind::from_name("qr"), Some(FieldKind::Qr));
+        assert_eq!(FieldKind::Marks.name(), "marks");
     }
 
     #[test]
