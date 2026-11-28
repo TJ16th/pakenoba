@@ -68,6 +68,8 @@ pub enum Picture {
     Text(Arc<crate::text::TextArt>),
     /// 図形（形と色から、その場で描く。拡大してもぼやけない）。
     Shape(pakenoba_core::project::ShapeSpec),
+    /// 表示枠（表示データの項目を、枠の大きさで組んだ絵）。
+    Info(Arc<crate::infoblock::InfoArt>),
     /// グループの見出し（絵はない）。`open` はレイヤーの欄で開いているか。
     Group { open: bool },
     /// 調整レイヤー（絵はない。下の絵に、レイヤーの調整を効かせる）。
@@ -83,6 +85,7 @@ impl Picture {
             Picture::Image { .. } => t!("Image"),
             Picture::Text(_) => t!("Text"),
             Picture::Shape(_) => t!("Shape"),
+            Picture::Info(_) => t!("Info block"),
             Picture::Group { .. } => t!("Group"),
             Picture::Adjustment => t!("Adjustment layer"),
         }
@@ -126,6 +129,7 @@ impl Picture {
                 [rgb[0], rgb[1], rgb[2], 1.0]
             }
             Picture::Text(art) => Picture::sample_rgba(art.w, art.h, &art.rgba, q, size),
+            Picture::Info(art) => Picture::sample_rgba(art.w, art.h, &art.rgba, q, size),
             Picture::Shape(spec) => Picture::sample_shape(spec, q, half, ppm),
             Picture::Image { w, h, rgba, .. } => Picture::sample_rgba(*w, *h, rgba, q, size),
             Picture::Group { .. } | Picture::Adjustment => [0.0; 4],

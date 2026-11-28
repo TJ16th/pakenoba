@@ -633,6 +633,7 @@ impl App {
             let back = match self.workspace {
                 Workspace::Shape => t!("Structure"),
                 Workspace::Design => t!("Design"),
+                Workspace::Info => t!("Info"),
                 Workspace::Output => t!("Output"),
             };
             if ui.button(t!("Back to {back}")).on_hover_text("Esc").clicked() {

@@ -1,0 +1,431 @@
+//! 表示データと表示枠（製品の情報を、パッケージに載せる仕組み）。
+//!
+//! - **表示データ**（`InfoData`）: 項目（品名、型番、定格、事業者、バーコードの番号…）の並び。案件に 1 つ。
+//!   バリエーションごとに、項目の値だけを変えられる（`InfoValue`）。
+//! - **表示枠**（`InfoSlot`）: 展開図の上の四角。どの項目を、どんな文字で入れるか。場所と大きさは、柄と同じく置いた場所で持つ。
+//!
+//! 枠の中の組み方（表の形、折り返し、収まらないときに文字を縮める）は、アプリの側がする。ここは、データと、
+//! バーコードの符号（JAN/EAN-13、EAN-8、UPC-A）を作る計算だけ。
+
+use pakenoba_i18n::t;
+use std::ops::RangeInclusive;
+
+/// 表示データ。項目の並びは、表示枠に入れる順。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InfoData {
+    pub fields: Vec<InfoField>,
+}
+
+/// 表示データの項目 1 つ。
+#[derive(Clone, Debug, PartialEq)]
+pub struct InfoField {
+    /// 項目の決まった名前（英小文字、数字、`_`）。コマンドや流し込みで、項目を指すのに使う。
+    pub key: String,
+    /// 見出し（表示枠の左の列に出す言葉。「定格」「製造者」など）。
+    pub label: String,
+    /// 値（改行で行を分ける）。バーコードなら番号。
+    pub value: String,
+    pub kind: FieldKind,
+}
+
+/// 項目の種類。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FieldKind {
+    /// 文字。
+    #[default]
+    Text,
+    /// バーコード（値は番号）。
+    Barcode(Symbology),
+}
+
+impl FieldKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            FieldKind::Text => "text",
+            FieldKind::Barcode(Symbology::Ean13) => "ean13",
+            FieldKind::Barcode(Symbology::Ean8) => "ean8",
+            FieldKind::Barcode(Symbology::UpcA) => "upca",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<FieldKind> {
+        Some(match name {
+            "text" => FieldKind::Text,
+            "ean13" | "jan" => FieldKind::Barcode(Symbology::Ean13),
+            "ean8" => FieldKind::Barcode(Symbology::Ean8),
+            "upca" | "upc" => FieldKind::Barcode(Symbology::UpcA),
+            _ => return None,
+        })
+    }
+}
+
+/// バリエーションでの、項目 1 つの値。
+#[derive(Clone, Debug, PartialEq)]
+pub struct InfoValue {
+    pub key: String,
+    pub value: String,
+}
+
+impl InfoData {
+    pub fn field(&self, key: &str) -> Option<&InfoField> {
+        self.fields.iter().find(|f| f.key == key)
+    }
+
+    pub fn field_mut(&mut self, key: &str) -> Option<&mut InfoField> {
+        self.fields.iter_mut().find(|f| f.key == key)
+    }
+
+    /// 値を上書きした写し（バリエーションの値を当てたもの）。ない項目を指す値は、使わない。
+    pub fn with_values(&self, values: &[InfoValue]) -> InfoData {
+        let mut out = self.clone();
+        for v in values {
+            if let Some(field) = out.field_mut(&v.key) {
+                field.value = v.value.clone();
+            }
+        }
+        out
+    }
+
+    /// `other` との、値の違い（`other` の側の値）。項目の並びや見出しの違いは見ない。
+    pub fn values_differing(&self, other: &InfoData) -> Vec<InfoValue> {
+        other
+            .fields
+            .iter()
+            .filter(|f| self.field(&f.key).is_some_and(|mine| mine.value != f.value))
+            .map(|f| InfoValue { key: f.key.clone(), value: f.value.clone() })
+            .collect()
+    }
+
+    /// 見出しから、まだ使っていない項目の名前を作る（英数字以外は `_`、ASCII がなければ `field`、重なれば番号を足す）。
+    pub fn new_key(&self, hint: &str) -> String {
+        let mut base: String = hint.trim().chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect();
+        base = base.split('_').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("_");
+        if base.is_empty() || base.starts_with(|c: char| c.is_ascii_digit()) {
+            base = format!("field{}", if base.is_empty() { String::new() } else { format!("_{base}") });
+        }
+        if self.field(&base).is_none() {
+            return base;
+        }
+        (2..).map(|n| format!("{base}_{n}")).find(|k| self.field(k).is_none()).expect("a free key")
+    }
+}
+
+/// 項目の名前として使えるか（英小文字、数字、`_`。英小文字で始まる。64 文字まで）。
+pub fn valid_key(key: &str) -> bool {
+    !key.is_empty() && key.len() <= 64 && key.starts_with(|c: char| c.is_ascii_lowercase()) && key.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// 表示データのひな形。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InfoPreset {
+    /// 家電（日本向け）: 品名、型番、定格、原産国、製造・販売元、住所、問い合わせ先、JAN。
+    ApplianceJapan,
+    /// 家電（EU 向け、一般製品安全規則の製造者の情報）: 製造者、郵便の住所、電子的な連絡先、EU の責任者、型番、原産国、EAN。
+    ApplianceEu,
+}
+
+impl InfoPreset {
+    pub const ALL: [InfoPreset; 2] = [InfoPreset::ApplianceJapan, InfoPreset::ApplianceEu];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            InfoPreset::ApplianceJapan => "appliance_jp",
+            InfoPreset::ApplianceEu => "appliance_eu",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<InfoPreset> {
+        InfoPreset::ALL.into_iter().find(|p| p.name() == name)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            InfoPreset::ApplianceJapan => t!("Appliance (Japan)"),
+            InfoPreset::ApplianceEu => t!("Appliance (EU product safety)"),
+        }
+    }
+
+    /// ひな形の項目（値は空。バーコードは番号の例を入れない）。
+    pub fn fields(self) -> Vec<InfoField> {
+        let text = |key: &str, label: &str| InfoField { key: key.to_owned(), label: label.to_owned(), value: String::new(), kind: FieldKind::Text };
+        match self {
+            InfoPreset::ApplianceJapan => vec![
+                text("product", t!("Product")),
+                text("model", t!("Model number")),
+                text("rating", t!("Rating")),
+                text("origin", t!("Country of origin")),
+                text("maker", t!("Manufacturer / seller")),
+                text("address", t!("Address")),
+                text("contact", t!("Contact")),
+                InfoField { kind: FieldKind::Barcode(Symbology::Ean13), ..text("jan", t!("JAN code")) },
+            ],
+            // 英語の見出しは、EU の決まりの言葉に合わせる（訳さない。仕向地の言語で直す）。
+            InfoPreset::ApplianceEu => vec![
+                text("eu_manufacturer", "Manufacturer"),
+                text("eu_address", "Postal address"),
+                text("eu_contact", "Contact (e-mail / website)"),
+                text("eu_responsible", "EU responsible person"),
+                text("model", "Model"),
+                text("origin", "Made in"),
+                InfoField { kind: FieldKind::Barcode(Symbology::Ean13), ..text("ean", "EAN") },
+            ],
+        }
+    }
+}
+
+impl InfoData {
+    /// ひな形の項目を足す（同じ名前の項目があれば、足さない）。足した数を返す。
+    pub fn add_preset(&mut self, preset: InfoPreset) -> usize {
+        let mut added = 0;
+        for field in preset.fields() {
+            if self.field(&field.key).is_none() {
+                self.fields.push(field);
+                added += 1;
+            }
+        }
+        added
+    }
+}
+
+/// 表示枠の文字の大きさ（mm）の範囲。
+pub const INFO_SIZE: RangeInclusive<f32> = 0.8..=20.0;
+
+/// 表示枠（どの項目を、どう入れるか）。場所と大きさは、置いた柄と同じく持つ。
+#[derive(Clone, Debug, PartialEq)]
+pub struct InfoSlot {
+    /// 入れる項目の名前（並びは入れる順）。空なら、すべての項目を、表示データの順で。
+    pub fields: Vec<String>,
+    /// いちばん上の見出し（空なら出さない）。
+    pub title: String,
+    /// フォントの名前（ファミリー名）と、スタイル。
+    pub font: String,
+    pub style: String,
+    /// 文字の大きさ（mm。全角 1 文字の高さ）。収まらないときは、`min_size` まで縮める。
+    pub size: f32,
+    /// 縮めてよい、いちばん小さい文字の大きさ（mm）。これでも収まらなければ、はみ出しとして知らせる。
+    pub min_size: f32,
+    pub color: [u8; 3],
+    /// 枠線と、行の区切りの線を引く。
+    pub frame: bool,
+}
+
+impl Default for InfoSlot {
+    fn default() -> Self {
+        // 2.5 mm は約 7 ポイント。1.94 mm（5.5 ポイント）は、日本の食品表示の、小さい包装での下限。
+        InfoSlot { fields: Vec::new(), title: String::new(), font: String::new(), style: String::new(), size: 2.5, min_size: 1.94, color: [0, 0, 0], frame: true }
+    }
+}
+
+impl InfoSlot {
+    /// 枠に入れる項目（表示データの中で、見つかったもの）。
+    pub fn pick<'a>(&self, data: &'a InfoData) -> Vec<&'a InfoField> {
+        if self.fields.is_empty() {
+            return data.fields.iter().collect();
+        }
+        self.fields.iter().filter_map(|key| data.field(key)).collect()
+    }
+}
+
+/// バーコードの種類。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Symbology {
+    /// JAN/EAN-13（13 桁）。
+    Ean13,
+    /// JAN/EAN-8（短縮、8 桁）。
+    Ean8,
+    /// UPC-A（米国、12 桁）。
+    UpcA,
+}
+
+impl Symbology {
+    /// チェックディジットを含めた桁数。
+    pub fn digits(self) -> usize {
+        match self {
+            Symbology::Ean13 => 13,
+            Symbology::Ean8 => 8,
+            Symbology::UpcA => 12,
+        }
+    }
+
+    /// まわりの余白（クワイエットゾーン、モジュールの数）。左と右。
+    pub fn quiet(self) -> [usize; 2] {
+        match self {
+            Symbology::Ean13 => [11, 7],
+            Symbology::Ean8 => [7, 7],
+            Symbology::UpcA => [9, 9],
+        }
+    }
+
+    /// 100 % の大きさでの、バーの高さ（mm。ガードバーでないバー）。
+    pub fn bar_height(self) -> f32 {
+        match self {
+            Symbology::Ean13 | Symbology::UpcA => 22.85,
+            Symbology::Ean8 => 18.23,
+        }
+    }
+}
+
+/// 100 % の大きさでの、1 モジュールの幅（mm）。決まりでは 80〜200 % に拡大・縮小してよい。
+pub const MODULE_MM: f32 = 0.33;
+
+/// 作ったバーコード。
+#[derive(Clone, Debug, PartialEq)]
+pub struct Barcode {
+    pub symbology: Symbology,
+    /// チェックディジットを含めた番号。
+    pub digits: String,
+    /// モジュールの並び（真が黒いバー）。余白は含まない。
+    pub modules: Vec<bool>,
+    /// ガードバー（下へ長く伸ばすバー）のモジュールか。
+    pub guard: Vec<bool>,
+}
+
+const L: [&str; 10] = ["0001101", "0011001", "0010011", "0111101", "0100011", "0110001", "0101111", "0111011", "0110111", "0001011"];
+const G: [&str; 10] = ["0100111", "0110011", "0011011", "0100001", "0011101", "0111001", "0000101", "0010001", "0001001", "0010111"];
+const R: [&str; 10] = ["1110010", "1100110", "1101100", "1000010", "1011100", "1001110", "1010000", "1000100", "1001000", "1110100"];
+/// EAN-13 の、1 桁目で決まる左半分の符号の組み（L か G か）。
+const PARITY: [&str; 10] = ["LLLLLL", "LLGLGG", "LLGGLG", "LLGGGL", "LGLLGG", "LGGLLG", "LGGGLL", "LGLGLG", "LGLGGL", "LGGLGL"];
+
+/// チェックディジット（右から 3、1、3… の重みで足し、10 の倍数までの残り）。`digits` はチェックディジットを含まない。
+pub fn check_digit(digits: &[u8]) -> u8 {
+    let sum: u32 = digits.iter().rev().enumerate().map(|(i, &d)| d as u32 * if i % 2 == 0 { 3 } else { 1 }).sum();
+    ((10 - sum % 10) % 10) as u8
+}
+
+/// 番号からバーコードを作る。空白と `-` は読み飛ばす。チェックディジットがなければ足し、あれば確かめる。
+pub fn barcode(symbology: Symbology, input: &str) -> Result<Barcode, String> {
+    let text: String = input.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
+    if text.is_empty() {
+        return Err(t!("The barcode number is empty").to_owned());
+    }
+    if !text.chars().all(|c| c.is_ascii_digit()) {
+        return Err(t!("A barcode number has only digits: {}", text));
+    }
+    let mut digits: Vec<u8> = text.bytes().map(|b| b - b'0').collect();
+    let full = symbology.digits();
+    if digits.len() == full - 1 {
+        digits.push(check_digit(&digits));
+    } else if digits.len() == full {
+        let expected = check_digit(&digits[..full - 1]);
+        if digits[full - 1] != expected {
+            return Err(t!("The check digit of {} should be {}", text, expected));
+        }
+    } else {
+        return Err(t!("A {} barcode has {} digits ({} without the check digit), not {}", symbology_label(symbology), full, full - 1, digits.len()));
+    }
+    // UPC-A は、先頭に 0 を足した EAN-13 と同じ並び。
+    let ean: Vec<u8> = if symbology == Symbology::UpcA { std::iter::once(0).chain(digits.iter().copied()).collect() } else { digits.clone() };
+    let mut modules = Vec::new();
+    let mut guard = Vec::new();
+    let mut push = |code: &str, is_guard: bool| {
+        for c in code.chars() {
+            modules.push(c == '1');
+            guard.push(is_guard);
+        }
+    };
+    match symbology {
+        Symbology::Ean13 | Symbology::UpcA => {
+            push("101", true);
+            let parity = PARITY[ean[0] as usize].as_bytes();
+            for (i, &d) in ean[1..7].iter().enumerate() {
+                // UPC-A では、はじめの桁（ここでは 2 桁目）のバーもガードと同じ長さにする。
+                let long = symbology == Symbology::UpcA && i == 0;
+                push(if parity[i] == b'L' { L[d as usize] } else { G[d as usize] }, long);
+            }
+            push("01010", true);
+            for (i, &d) in ean[7..13].iter().enumerate() {
+                let long = symbology == Symbology::UpcA && i == 5;
+                push(R[d as usize], long);
+            }
+            push("101", true);
+        }
+        Symbology::Ean8 => {
+            push("101", true);
+            for &d in &ean[0..4] {
+                push(L[d as usize], false);
+            }
+            push("01010", true);
+            for &d in &ean[4..8] {
+                push(R[d as usize], false);
+            }
+            push("101", true);
+        }
+    }
+    Ok(Barcode { symbology, digits: digits.iter().map(|d| (b'0' + d) as char).collect(), modules, guard })
+}
+
+pub fn symbology_label(symbology: Symbology) -> &'static str {
+    match symbology {
+        Symbology::Ean13 => "JAN/EAN-13",
+        Symbology::Ean8 => "JAN/EAN-8",
+        Symbology::UpcA => "UPC-A",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn チェックディジットを足し_確かめる() {
+        // GS1 の例の番号。
+        let code = barcode(Symbology::Ean13, "490123456789").unwrap();
+        assert_eq!(code.digits, "4901234567894");
+        assert!(barcode(Symbology::Ean13, "4901234567894").is_ok());
+        assert!(barcode(Symbology::Ean13, "4901234567890").unwrap_err().contains('4'));
+        assert!(barcode(Symbology::Ean13, "49012345").is_err());
+        assert!(barcode(Symbology::Ean13, "49O1234567894").is_err());
+        assert_eq!(barcode(Symbology::UpcA, "03600029145").unwrap().digits, "036000291452");
+        assert_eq!(barcode(Symbology::Ean8, "9638507").unwrap().digits, "96385074");
+        assert_eq!(barcode(Symbology::Ean13, "490-1234 567894").unwrap().digits, "4901234567894");
+    }
+
+    #[test]
+    fn モジュールの数と_はじめと終わりのガード() {
+        let ean = barcode(Symbology::Ean13, "4901234567894").unwrap();
+        assert_eq!(ean.modules.len(), 95);
+        assert_eq!(&ean.modules[..3], &[true, false, true]);
+        assert_eq!(&ean.modules[45..50], &[false, true, false, true, false]);
+        // 1 桁目 4 → 左の組みは LGLLGG。2 桁目 9 は L の 0001011。
+        let bits = |r: std::ops::Range<usize>| ean.modules[r].iter().map(|&b| if b { '1' } else { '0' }).collect::<String>();
+        assert_eq!(bits(3..10), "0001011");
+        // 3 桁目 0 は G の 0100111。
+        assert_eq!(bits(10..17), "0100111");
+        assert_eq!(barcode(Symbology::Ean8, "96385074").unwrap().modules.len(), 67);
+        let upc = barcode(Symbology::UpcA, "036000291452").unwrap();
+        assert_eq!(upc.modules.len(), 95);
+        assert_eq!(upc.guard.iter().filter(|&&g| g).count(), 3 + 5 + 3 + 14);
+    }
+
+    #[test]
+    fn バリエーションの値を当て_違いを取り出す() {
+        let mut data = InfoData::default();
+        data.add_preset(InfoPreset::ApplianceJapan);
+        data.field_mut("model").unwrap().value = "HA-30".into();
+        let eu = data.with_values(&[InfoValue { key: "model".into(), value: "HA-30/EU".into() }, InfoValue { key: "nothing".into(), value: "x".into() }]);
+        assert_eq!(eu.field("model").unwrap().value, "HA-30/EU");
+        assert_eq!(data.values_differing(&eu), [InfoValue { key: "model".into(), value: "HA-30/EU".into() }]);
+        assert_eq!(data.add_preset(InfoPreset::ApplianceEu), 5, "model と origin は重なるので足さない");
+    }
+
+    #[test]
+    fn 項目の名前を作る() {
+        let mut data = InfoData::default();
+        assert_eq!(data.new_key("Rated power"), "rated_power");
+        assert_eq!(data.new_key("定格"), "field");
+        assert_eq!(data.new_key("2nd line"), "field_2nd_line");
+        data.fields.push(InfoField { key: "rated_power".into(), label: String::new(), value: String::new(), kind: FieldKind::Text });
+        assert_eq!(data.new_key("Rated power"), "rated_power_2");
+        assert!(valid_key("eu_contact") && !valid_key("EU") && !valid_key("1a") && !valid_key(""));
+    }
+
+    #[test]
+    fn 枠に入れる項目() {
+        let mut data = InfoData::default();
+        data.add_preset(InfoPreset::ApplianceJapan);
+        let all = InfoSlot::default();
+        assert_eq!(all.pick(&data).len(), 8);
+        let some = InfoSlot { fields: vec!["jan".into(), "nothing".into(), "model".into()], ..InfoSlot::default() };
+        assert_eq!(some.pick(&data).iter().map(|f| f.key.as_str()).collect::<Vec<_>>(), ["jan", "model"]);
+    }
+}

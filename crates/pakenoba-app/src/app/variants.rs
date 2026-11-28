@@ -15,6 +15,7 @@
 use std::sync::Arc;
 
 use eframe::egui;
+use pakenoba_core::info::{InfoData, InfoValue};
 use pakenoba_core::project::{LayerOverride, Variant};
 use pakenoba_i18n::t;
 
@@ -28,6 +29,8 @@ pub(super) struct VariantInfo {
     pub name: String,
     /// レイヤーごとの上書き。
     pub picks: Vec<Pick>,
+    /// 表示データの、このバリエーションでの値（共通と違う項目だけ）。
+    pub info: Vec<InfoValue>,
 }
 
 /// レイヤー 1 つの上書き。
@@ -46,6 +49,22 @@ pub(super) struct Variants {
     pub active: Option<u32>,
     /// バリエーションを選んでいる間の、共通の柄の並び。
     pub common: Option<Vec<Placed>>,
+    /// バリエーションを選んでいる間の、共通の表示データ。
+    pub common_info: Option<InfoData>,
+}
+
+/// 表示データを、共通と、値の上書きに分ける。項目の並び、見出し、種類、足した項目は共通に入る。値の違いだけが上書き。
+pub(super) fn split_info(common: &InfoData, working: &InfoData) -> (InfoData, Vec<InfoValue>) {
+    let mut shared = working.clone();
+    let mut values = Vec::new();
+    for field in &mut shared.fields {
+        if let Some(before) = common.field(&field.key)
+            && before.value != field.value
+        {
+            values.push(InfoValue { key: field.key.clone(), value: std::mem::replace(&mut field.value, before.value.clone()) });
+        }
+    }
+    (shared, values)
 }
 
 /// 2 つの絵が同じものか（画像は同じ素材の中身か、文字と図形は同じ書式か）。
@@ -55,6 +74,7 @@ pub(super) fn same_picture(a: &Picture, b: &Picture) -> bool {
         (Picture::Image { rgba: x, .. }, Picture::Image { rgba: y, .. }) => Arc::ptr_eq(x, y),
         (Picture::Text(x), Picture::Text(y)) => x.spec == y.spec,
         (Picture::Shape(x), Picture::Shape(y)) => x == y,
+        (Picture::Info(x), Picture::Info(y)) => x.slot == y.slot,
         (Picture::Group { .. }, Picture::Group { .. }) => true,
         _ => false,
     }
@@ -111,14 +131,19 @@ impl App {
     }
 
     /// 共通と、全部のバリエーションの上書き（いま選んでいるものは、いまの並びから分けたもの）。画面は変えない。
-    pub(super) fn variant_parts(&self) -> (Vec<Placed>, Vec<VariantInfo>) {
+    /// 3 つめは共通の表示データ。
+    pub(super) fn variant_parts(&self) -> (Vec<Placed>, Vec<VariantInfo>, InfoData) {
         match (&self.variants.common, self.variants.active) {
             (Some(common), Some(active)) => {
                 let (shared, picks) = split(common, &self.decals);
-                let list = self.variants.list.iter().map(|v| if v.id == active { VariantInfo { picks: picks.clone(), ..v.clone() } } else { v.clone() }).collect();
-                (shared, list)
+                let (shared_info, values) = match &self.variants.common_info {
+                    Some(common_info) => split_info(common_info, &self.info),
+                    None => (self.info.clone(), Vec::new()),
+                };
+                let list = self.variants.list.iter().map(|v| if v.id == active { VariantInfo { picks: picks.clone(), info: values.clone(), ..v.clone() } } else { v.clone() }).collect();
+                (shared, list, shared_info)
             }
-            _ => (self.decals.clone(), self.variants.list.clone()),
+            _ => (self.decals.clone(), self.variants.list.clone(), self.info.clone()),
         }
     }
 
@@ -129,17 +154,21 @@ impl App {
         }
         self.checkpoint();
         self.ensure_ids();
-        let (shared, list) = self.variant_parts();
+        let (shared, list, shared_info) = self.variant_parts();
         self.variants.list = list;
         match target {
             Some(id) => {
-                let picks = self.variants.list.iter().find(|v| v.id == id).map(|v| v.picks.clone()).unwrap_or_default();
+                let (picks, values) = self.variants.list.iter().find(|v| v.id == id).map(|v| (v.picks.clone(), v.info.clone())).unwrap_or_default();
                 self.decals = apply(&shared, &picks);
+                self.info = shared_info.with_values(&values);
                 self.variants.common = Some(shared);
+                self.variants.common_info = Some(shared_info);
             }
             None => {
                 self.decals = shared;
+                self.info = shared_info;
                 self.variants.common = None;
+                self.variants.common_info = None;
             }
         }
         self.variants.active = target;
@@ -153,12 +182,14 @@ impl App {
         self.checkpoint();
         self.ensure_ids();
         // いま選んでいるものの上書きを、そのまま写す（新しいバリエーションは、いまの見た目から始まる）。
-        let (shared, mut list) = self.variant_parts();
-        let picks = self.variants.active.and_then(|a| list.iter().find(|v| v.id == a)).map(|v| v.picks.clone()).unwrap_or_default();
-        list.push(VariantInfo { id, name, picks: picks.clone() });
+        let (shared, mut list, shared_info) = self.variant_parts();
+        let (picks, values) = self.variants.active.and_then(|a| list.iter().find(|v| v.id == a)).map(|v| (v.picks.clone(), v.info.clone())).unwrap_or_default();
+        list.push(VariantInfo { id, name, picks: picks.clone(), info: values.clone() });
         self.variants.list = list;
         self.decals = apply(&shared, &picks);
+        self.info = shared_info.with_values(&values);
         self.variants.common = Some(shared);
+        self.variants.common_info = Some(shared_info);
         self.variants.active = Some(id);
         self.variants_changed();
         id
@@ -209,11 +240,11 @@ impl App {
     }
 
     /// 書き出す柄の並び。「すべてのバリエーション」なら、バリエーションごとに（名前と並び）。そうでなければ、いま見えている並びだけ。
-    pub(super) fn variant_runs(&self) -> Vec<super::export::Run> {
+    pub(super) fn variant_runs(&self) -> Vec<(Option<String>, Vec<Placed>, InfoData)> {
         if !self.output.all_variants || self.variants.list.is_empty() {
-            return vec![(None, self.decals.clone())];
+            return vec![(None, self.decals.clone(), self.info.clone())];
         }
-        let (shared, list) = self.variant_parts();
+        let (shared, list, shared_info) = self.variant_parts();
         let mut used: Vec<String> = Vec::new();
         list.iter()
             .map(|v| {
@@ -223,7 +254,7 @@ impl App {
                     name = format!("{name}{}", v.id);
                 }
                 used.push(name.clone());
-                (Some(name), apply(&shared, &v.picks))
+                (Some(name), apply(&shared, &v.picks), shared_info.with_values(&v.info))
             })
             .collect()
     }
@@ -245,6 +276,8 @@ impl App {
         (self.hover_decal, self.grab) = (None, None);
         self.art_dirty = true;
         self.back_dirty = true;
+        // 表示枠は、バリエーションの値で組み直す。
+        self.refresh_info();
     }
 
     /// 案件のファイルに書く形（`Source`）にする。素材が見つからない上書きは捨てて、その数を返す。
@@ -272,6 +305,7 @@ impl App {
                         (p.hidden.is_some() || source.is_some()).then_some(LayerOverride { layer: p.layer, hidden: p.hidden, source })
                     })
                     .collect(),
+                info: v.info.clone(),
             })
             .collect();
         (variants, lost)
@@ -281,14 +315,18 @@ impl App {
     pub(super) fn variants_from_file(&mut self, list: Vec<VariantInfo>, active: Option<u32>) {
         self.variants.list = list;
         self.variants.common = None;
+        self.variants.common_info = None;
         self.variants.active = None;
         if let Some(id) = active
             && let Some(v) = self.variants.list.iter().find(|v| v.id == id)
         {
-            let picks = v.picks.clone();
+            let (picks, values) = (v.picks.clone(), v.info.clone());
             let shared = std::mem::take(&mut self.decals);
             self.decals = apply(&shared, &picks);
             self.variants.common = Some(shared);
+            let shared_info = std::mem::take(&mut self.info);
+            self.info = shared_info.with_values(&values);
+            self.variants.common_info = Some(shared_info);
             self.variants.active = Some(id);
         }
     }
@@ -410,7 +448,7 @@ mod tests {
         assert_eq!(app.variant_runs().len(), 1);
         app.output.all_variants = true;
         let runs = app.variant_runs();
-        let shown: Vec<_> = runs.iter().map(|(name, d)| (name.clone().unwrap_or_default(), d[0].layer.hidden, d[1].layer.hidden)).collect();
+        let shown: Vec<_> = runs.iter().map(|(name, d, _)| (name.clone().unwrap_or_default(), d[0].layer.hidden, d[1].layer.hidden)).collect();
         assert_eq!(shown, [("EU".to_owned(), true, false), ("JP".to_owned(), false, true)]);
 
         let dir = std::env::temp_dir().join(format!("pakenoba-variants-{}", std::process::id()));

@@ -1,0 +1,647 @@
+//! 表示データと表示枠（製品の情報を載せる仕組み）。設計は「表示とマークと版の検討」の 6 章。
+//!
+//! - 表示データ（`App::info`）は、案件に 1 つ。項目（見出し、値、種類）の並び。表示の工程の左の欄で直す。
+//!   バリエーションを選んでいる間に変えた値は、そのバリエーションだけに効く（variants.rs）。
+//! - 表示枠は、柄のレイヤーの 1 種類（`Picture::Info`）。どの項目を、どんな文字で入れるかを持ち、
+//!   表示データか枠の大きさが変わったら、組み直す（`refresh_info`）。
+
+use std::path::Path;
+use std::sync::Arc;
+
+use eframe::egui;
+use pakenoba_core::info::{FieldKind, InfoData, InfoField, InfoPreset, InfoSlot, Symbology, valid_key};
+use pakenoba_core::project::TextSpec;
+use pakenoba_core::surface::Decal;
+use pakenoba_i18n::t;
+
+use super::App;
+use crate::infoblock::InfoArt;
+use crate::paint::{Picture, Placed};
+
+/// 画面用に組む細かさ（1 mm あたりの画素）。文字の柄と同じ。
+const SCREEN_PPM: f32 = crate::text::SCREEN_TEXT_PPM;
+/// 画面用の、1 枚の絵の画素の上限。
+const SCREEN_MAX_PIXELS: f32 = 16_000_000.0;
+
+/// 種類の選択肢（画面に出す名前）。
+fn kind_label(kind: FieldKind) -> &'static str {
+    match kind {
+        FieldKind::Text => t!("Text"),
+        FieldKind::Barcode(Symbology::Ean13) => "JAN/EAN-13",
+        FieldKind::Barcode(Symbology::Ean8) => "JAN/EAN-8",
+        FieldKind::Barcode(Symbology::UpcA) => "UPC-A",
+    }
+}
+
+const KINDS: [FieldKind; 4] = [FieldKind::Text, FieldKind::Barcode(Symbology::Ean13), FieldKind::Barcode(Symbology::Ean8), FieldKind::Barcode(Symbology::UpcA)];
+
+/// CSV を読む（二重引用符で囲んだ値、その中の二重引用符 2 つ、値の中の改行に対応）。先頭の BOM は読み飛ばす。
+pub(super) fn parse_csv(text: &str) -> Vec<Vec<String>> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut rows = Vec::new();
+    let mut row = Vec::new();
+    let mut cell = String::new();
+    let mut quoted = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if quoted {
+            match c {
+                '"' if chars.peek() == Some(&'"') => {
+                    cell.push('"');
+                    chars.next();
+                }
+                '"' => quoted = false,
+                _ => cell.push(c),
+            }
+            continue;
+        }
+        match c {
+            '"' if cell.is_empty() => quoted = true,
+            ',' => row.push(std::mem::take(&mut cell)),
+            '\r' => {}
+            '\n' => {
+                row.push(std::mem::take(&mut cell));
+                rows.push(std::mem::take(&mut row));
+            }
+            _ => cell.push(c),
+        }
+    }
+    if !cell.is_empty() || !row.is_empty() {
+        row.push(cell);
+        rows.push(row);
+    }
+    rows.retain(|r| r.iter().any(|c| !c.trim().is_empty()));
+    rows
+}
+
+/// 流し込みの結果。
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Imported {
+    /// 値を入れた項目の数。
+    pub values: usize,
+    /// 新しく足した項目の数。
+    pub added: usize,
+    /// 値を入れた、または作ったバリエーションの名前。
+    pub variants: Vec<String>,
+}
+
+impl App {
+    /// 表示枠を、表示データと大きさに合わせて組み直す（変わったものだけ）。元に戻す記録には入れない（ほかから決まる絵なので）。
+    pub(super) fn refresh_info(&mut self) {
+        for index in 0..self.decals.len() {
+            let Picture::Info(art) = &self.decals[index].picture else { continue };
+            let size = self.decals[index].decal.size;
+            let rows = art.slot.pick(&self.info);
+            if art.current(&art.slot, &rows, size) {
+                continue;
+            }
+            let slot = art.slot.clone();
+            let rows: Vec<InfoField> = rows.into_iter().cloned().collect();
+            let refs: Vec<&InfoField> = rows.iter().collect();
+            let fresh = crate::infoblock::render(&mut self.fonts, &slot, &refs, size, SCREEN_PPM, SCREEN_MAX_PIXELS);
+            self.decals[index].picture = Picture::Info(Arc::new(fresh));
+            self.art_dirty = true;
+            self.back_dirty = true;
+        }
+    }
+
+    /// 表示枠を置くパネル（背面があれば背面、なければいちばん大きい面）。
+    fn info_panel(&self) -> usize {
+        if let Some(i) = self.template.panels.iter().position(|p| p.name == "背面") {
+            return i;
+        }
+        let area = |i: usize| {
+            let o = &self.template.panels[i].outline;
+            let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+            for p in o {
+                for k in 0..2 {
+                    lo[k] = lo[k].min(p[k]);
+                    hi[k] = hi[k].max(p[k]);
+                }
+            }
+            (hi[0] - lo[0]) * (hi[1] - lo[1])
+        };
+        (0..self.template.panels.len()).filter(|&i| self.template.panels[i].role == pakenoba_core::template::Role::Face).max_by(|&a, &b| area(a).total_cmp(&area(b))).unwrap_or(0)
+    }
+
+    /// パネルの外接の大きさ（mm）。
+    fn panel_size(&self, panel: usize) -> [f32; 2] {
+        let o = &self.template.panels[panel].outline;
+        let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for p in o {
+            for k in 0..2 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        [(hi[0] - lo[0]).max(1.0), (hi[1] - lo[1]).max(1.0)]
+    }
+
+    /// 表示枠を置いて選ぶ。表示データが空なら、家電（日本向け）のひな形を入れる。置いた柄の番号を返す。
+    pub(super) fn add_info_block(&mut self, panel: Option<usize>, slot: Option<InfoSlot>, size: Option<[f32; 2]>) -> usize {
+        self.checkpoint();
+        if self.info.fields.is_empty() {
+            self.info.add_preset(InfoPreset::ApplianceJapan);
+        }
+        let panel = panel.unwrap_or_else(|| self.info_panel());
+        let room = self.panel_size(panel);
+        let size = size.unwrap_or([(room[0] * 0.8).min(90.0), (room[1] * 0.6).min(70.0)]);
+        let mut slot = slot.unwrap_or_default();
+        if slot.font.is_empty() {
+            slot.font = self.fonts.default_family().unwrap_or_default();
+        }
+        let picture = Picture::Info(Arc::new(InfoArt::waiting(&slot)));
+        self.decals.push(Placed { decal: Decal { panel, at: [0.5, 0.5], size, angle: 0.0 }, picture, back: false, layer: Default::default() });
+        let index = self.decals.len() - 1;
+        self.select_only(Some(index));
+        self.ensure_ids();
+        self.refresh_info();
+        index
+    }
+
+    /// 表示枠 `index` の設定を変える（元に戻す記録は、呼ぶ側で）。
+    fn set_slot(&mut self, index: usize, slot: InfoSlot) {
+        if let Some(Picture::Info(art)) = self.decals.get(index).map(|d| &d.picture)
+            && art.slot != slot
+        {
+            self.decals[index].picture = Picture::Info(Arc::new(InfoArt::waiting(&slot)));
+            self.refresh_info();
+        }
+    }
+
+    /// 表示枠の一覧（柄の番号）。
+    pub(super) fn info_blocks(&self) -> Vec<usize> {
+        (0..self.decals.len()).filter(|&i| matches!(self.decals[i].picture, Picture::Info(_))).collect()
+    }
+
+    /// 表示枠の設定（右の欄）。
+    pub(super) fn info_block_properties(&mut self, ui: &mut egui::Ui, index: usize, locked: bool) {
+        let Some(Picture::Info(art)) = self.decals.get(index).map(|d| d.picture.clone()) else { return };
+        super::kit::heading(ui, t!("Info block"));
+        let earlier = self.snapshot();
+        let mut slot = art.slot.clone();
+        let mut changed = false;
+        ui.add_enabled_ui(!locked, |ui| {
+            egui::Grid::new("info-slot").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+                ui.label(t!("Title"));
+                changed |= ui.add(egui::TextEdit::singleline(&mut slot.title).hint_text(t!("(none)")).desired_width(f32::INFINITY)).changed();
+                ui.end_row();
+                ui.label(t!("Font"));
+                let mut spec = TextSpec { font: slot.font.clone(), style: slot.style.clone(), ..super::typing::default_style() };
+                if super::typing::font_picker_for(ui, &mut spec, &mut self.fonts) {
+                    (slot.font, slot.style) = (spec.font, String::new());
+                    changed = true;
+                }
+                ui.end_row();
+                ui.label(t!("Text size"));
+                ui.horizontal(|ui| {
+                    changed |= super::kit::number(ui, 70.0, &mut slot.size, pakenoba_core::info::INFO_SIZE, " mm").on_hover_text(t!("The size it is set at when it fits")).changed();
+                    ui.weak(format!("≈ {:.1} pt", slot.size * 72.0 / 25.4));
+                });
+                ui.end_row();
+                ui.label(t!("Smallest size"));
+                ui.horizontal(|ui| {
+                    changed |= super::kit::number(ui, 70.0, &mut slot.min_size, pakenoba_core::info::INFO_SIZE, " mm").on_hover_text(t!("When the contents do not fit, the text is made smaller, but never below this size (legal labels have a minimum size)")).changed();
+                    ui.weak(format!("≈ {:.1} pt", slot.min_size * 72.0 / 25.4));
+                });
+                ui.end_row();
+                ui.label(t!("Color"));
+                let mut color = egui::Color32::from_rgb(slot.color[0], slot.color[1], slot.color[2]);
+                if ui.color_edit_button_srgba(&mut color).changed() {
+                    slot.color = [color.r(), color.g(), color.b()];
+                    changed = true;
+                }
+                ui.end_row();
+                ui.label(t!("Lines"));
+                changed |= ui.checkbox(&mut slot.frame, t!("Frame and row lines")).changed();
+                ui.end_row();
+            });
+            // 入れる項目。
+            ui.add_space(4.0);
+            ui.label(t!("Fields in this block"));
+            let mut all = slot.fields.is_empty();
+            if ui.checkbox(&mut all, t!("All fields, in order")).changed() {
+                slot.fields = if all { Vec::new() } else { self.info.fields.iter().map(|f| f.key.clone()).collect() };
+                changed = true;
+            }
+            if !all {
+                for field in &self.info.fields {
+                    let mut on = slot.fields.contains(&field.key);
+                    let name = if field.label.trim().is_empty() { field.key.clone() } else { field.label.clone() };
+                    if ui.checkbox(&mut on, name).changed() {
+                        if on {
+                            // 表示データの並びの順に入れる。
+                            slot.fields.push(field.key.clone());
+                            let order: Vec<&str> = self.info.fields.iter().map(|f| f.key.as_str()).collect();
+                            slot.fields.sort_by_key(|k| order.iter().position(|o| o == k).unwrap_or(usize::MAX));
+                        } else {
+                            slot.fields.retain(|k| k != &field.key);
+                        }
+                        changed = true;
+                    }
+                }
+            }
+        });
+        slot.min_size = slot.min_size.min(slot.size);
+        // 組んだ結果。
+        ui.add_space(4.0);
+        if (art.used_size - art.slot.size).abs() > 0.01 && !art.overflow {
+            ui.weak(t!("Made smaller to fit: {:.2} mm (≈ {:.1} pt)", art.used_size, art.used_size * 72.0 / 25.4));
+        }
+        for note in &art.notes {
+            ui.colored_label(ui.visuals().warn_fg_color, note);
+        }
+        if self.workspace != super::Workspace::Info && ui.button(t!("Edit the contents…")).on_hover_text(t!("Opens the Info step, where the product information is entered")).clicked() {
+            self.go_to(super::Workspace::Info);
+        }
+        if changed {
+            self.set_slot(index, slot);
+            if !self.editing {
+                self.history.record(earlier);
+            }
+            self.editing = true;
+        }
+    }
+
+    /// 表示データの値を変えたことを記録する（打っている間は 1 回ぶんにまとめる）。
+    fn info_edited(&mut self, earlier: super::Snapshot) {
+        if !self.editing {
+            self.history.record(earlier);
+        }
+        self.editing = true;
+        self.refresh_info();
+    }
+
+    /// 表示の工程の左の欄: 表示データの項目。
+    pub(super) fn info_data_panel(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::left("info-data").resizable(false).exact_size(380.0).frame(super::theme::side_frame()).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.heading(t!("Product information"));
+            });
+            match self.active_variant() {
+                Some(v) => ui.weak(t!("Values you change now apply only to \"{}\". Labels, kinds and new fields apply to every variant.", v.name)),
+                None if !self.variants.list.is_empty() => ui.weak(t!("Showing the shared values. Pick a variant at the top to change its values only.")),
+                None => ui.weak(t!("Enter the product information here. Info blocks on the package show it.")),
+            };
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                egui::ComboBox::from_id_salt("info-preset").selected_text(t!("Add fields from a template")).width(200.0).show_ui(ui, |ui| {
+                    for preset in InfoPreset::ALL {
+                        if ui.selectable_label(false, preset.label()).clicked() {
+                            let earlier = self.snapshot();
+                            if self.info.add_preset(preset) > 0 {
+                                self.history.record(earlier);
+                                self.refresh_info();
+                            }
+                        }
+                    }
+                });
+                if ui.button(t!("Add a field")).clicked() {
+                    self.checkpoint();
+                    let key = self.info.new_key("field");
+                    self.info.fields.push(InfoField { key, label: t!("New field").to_owned(), value: String::new(), kind: FieldKind::Text });
+                }
+                if ui.button(t!("Import CSV…")).on_hover_text(t!("Two columns (field, value) fill this variant. A header row starting with \"variant\" and one row per variant fills each variant (missing ones are made).")).clicked()
+                    && let Some(path) = rfd::FileDialog::new().add_filter("CSV", &["csv", "txt"]).pick_file()
+                {
+                    match self.import_info_csv(&path) {
+                        Ok(done) => self.say(import_message(&done)),
+                        Err(e) => self.say(e),
+                    }
+                }
+            });
+            ui.separator();
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.info_rows(ui));
+        });
+    }
+
+    fn info_rows(&mut self, ui: &mut egui::Ui) {
+        if self.info.fields.is_empty() {
+            ui.weak(t!("No fields yet. Add fields from a template, or add them one by one."));
+            return;
+        }
+        let common = self.variants.common_info.clone();
+        let mut action: Option<(usize, i8)> = None;
+        let n = self.info.fields.len();
+        for i in 0..n {
+            let earlier = self.snapshot();
+            let mut field = self.info.fields[i].clone();
+            let varied = common.as_ref().and_then(|c| c.field(&field.key)).is_some_and(|c| c.value != field.value);
+            let mut changed = false;
+            let mut reset = false;
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(4, 4)).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    changed |= ui.add(egui::TextEdit::singleline(&mut field.label).desired_width(150.0).hint_text(t!("Label"))).changed();
+                    egui::ComboBox::from_id_salt(("info-kind", i)).selected_text(kind_label(field.kind)).width(96.0).show_ui(ui, |ui| {
+                        for kind in KINDS {
+                            if ui.selectable_label(field.kind == kind, kind_label(kind)).clicked() && field.kind != kind {
+                                field.kind = kind;
+                                changed = true;
+                            }
+                        }
+                    });
+                    if varied {
+                        let mark = ui.label(egui::RichText::new("◆").color(super::theme::ACCENT));
+                        mark.on_hover_text(t!("Changed only in this variant"));
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("✕").on_hover_text(t!("Remove this field")).clicked() {
+                            action = Some((i, 0));
+                        }
+                        if ui.add_enabled(i + 1 < n, egui::Button::new("↓").small()).clicked() {
+                            action = Some((i, 1));
+                        }
+                        if ui.add_enabled(i > 0, egui::Button::new("↑").small()).clicked() {
+                            action = Some((i, -1));
+                        }
+                    });
+                });
+                let hint = match field.kind {
+                    FieldKind::Text => t!("Value"),
+                    FieldKind::Barcode(_) => t!("Number (the check digit is added when left out)"),
+                };
+                let edit = if matches!(field.kind, FieldKind::Text) { egui::TextEdit::multiline(&mut field.value).desired_rows(1) } else { egui::TextEdit::singleline(&mut field.value) };
+                changed |= ui.add(edit.desired_width(f32::INFINITY).hint_text(hint)).changed();
+                if let FieldKind::Barcode(symbology) = field.kind
+                    && !field.value.trim().is_empty()
+                {
+                    match pakenoba_core::info::barcode(symbology, &field.value) {
+                        Ok(code) if code.digits != field.value.trim() => {
+                            ui.weak(t!("Printed as {}", code.digits));
+                        }
+                        Ok(_) => {}
+                        Err(e) => {
+                            ui.colored_label(ui.visuals().warn_fg_color, e);
+                        }
+                    }
+                }
+                ui.horizontal(|ui| {
+                    ui.weak(&field.key).on_hover_text(t!("The field's name, used by import and AI"));
+                    if varied && ui.small_button(t!("Back to the shared value")).clicked() {
+                        reset = true;
+                    }
+                });
+            });
+            ui.separator();
+            if reset && let Some(c) = common.as_ref().and_then(|c| c.field(&field.key)) {
+                self.checkpoint();
+                self.info.fields[i].value = c.value.clone();
+                self.refresh_info();
+            } else if changed {
+                self.info.fields[i] = field;
+                self.info_edited(earlier);
+            }
+        }
+        if let Some((i, step)) = action {
+            self.checkpoint();
+            match step {
+                0 => {
+                    let key = self.info.fields.remove(i).key;
+                    // 表示枠の中の、その項目の指定も外す。
+                    for d in &mut self.decals {
+                        if let Picture::Info(art) = &d.picture
+                            && art.slot.fields.contains(&key)
+                        {
+                            let mut slot = art.slot.clone();
+                            slot.fields.retain(|k| k != &key);
+                            d.picture = Picture::Info(Arc::new(InfoArt::waiting(&slot)));
+                        }
+                    }
+                }
+                -1 => self.info.fields.swap(i, i - 1),
+                _ => self.info.fields.swap(i, i + 1),
+            }
+            self.refresh_info();
+        }
+    }
+
+    /// 表示の工程の右の欄: 表示枠の一覧と、選んだ枠の設定。
+    pub(super) fn info_side(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::right("info-side").resizable(false).exact_size(314.0).frame(super::theme::side_frame()).show(ui, |ui| {
+            ui.heading(t!("Info blocks"));
+            ui.weak(t!("Areas on the package where the product information goes."));
+            if ui.button(t!("Place an info block")).clicked() {
+                self.add_info_block(None, None, None);
+            }
+            ui.separator();
+            let blocks = self.info_blocks();
+            if blocks.is_empty() {
+                ui.weak(t!("No info blocks yet."));
+            }
+            for &index in &blocks {
+                let label = self.layer_label(index);
+                let problem = matches!(&self.decals[index].picture, Picture::Info(art) if art.overflow || !art.notes.is_empty());
+                let text = if problem { format!("⚠ {label}") } else { label };
+                if ui.selectable_label(self.selected == Some(index), text).clicked() {
+                    self.select_only(Some(index));
+                }
+            }
+            if let Some(index) = self.selected.filter(|i| blocks.contains(i)) {
+                ui.separator();
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    let locked = self.decals[index].layer.locked;
+                    self.info_block_properties(ui, index, locked);
+                });
+            }
+        });
+    }
+
+    /// CSV から表示データに流し込む。
+    pub(super) fn import_info_csv(&mut self, path: &Path) -> Result<Imported, String> {
+        let bytes = std::fs::read(path).map_err(|e| t!("Could not read {}: {e}", path.display()))?;
+        let text = String::from_utf8(bytes).map_err(|_| t!("{} is not UTF-8 text. Save the CSV as UTF-8.", path.display()).to_owned())?;
+        self.import_info_rows(&parse_csv(&text))
+    }
+
+    /// 表の行から流し込む。
+    /// - はじめの行のはじめの値が `variant`（か「バリエーション」）なら、残りの値は項目（名前か見出し）、続く行はバリエーションごとの値。
+    /// - そうでなければ、1 行 1 項目（項目、値）。いま選んでいるバリエーションの値になる。知らない項目は足す。
+    pub(super) fn import_info_rows(&mut self, rows: &[Vec<String>]) -> Result<Imported, String> {
+        let Some(head) = rows.first() else { return Err(t!("The file has no rows").to_owned()) };
+        let by_variant = head.first().is_some_and(|c| matches!(c.trim().to_lowercase().as_str(), "variant" | "バリエーション"));
+        let outer = self.undo_batch.is_some();
+        if !outer {
+            self.undo_batch = Some(false);
+        }
+        let mut done = Imported::default();
+        if by_variant {
+            let keys: Vec<String> = head[1..].iter().map(|c| self.field_for(c.trim(), &mut done)).collect();
+            let back_to = self.variants.active;
+            for row in &rows[1..] {
+                let name = row.first().map(|c| c.trim().to_owned()).unwrap_or_default();
+                if name.is_empty() {
+                    continue;
+                }
+                match self.variants.list.iter().find(|v| v.name == name).map(|v| v.id) {
+                    Some(id) => self.select_variant(Some(id)),
+                    None => {
+                        self.select_variant(None);
+                        self.add_variant(Some(name.clone()));
+                    }
+                }
+                for (key, value) in keys.iter().zip(row.iter().skip(1)) {
+                    if let Some(field) = self.info.field_mut(key) {
+                        field.value = value.trim().to_owned();
+                        done.values += 1;
+                    }
+                }
+                done.variants.push(name);
+            }
+            self.select_variant(back_to);
+        } else {
+            self.checkpoint();
+            for row in rows {
+                let (Some(name), value) = (row.first(), row.get(1)) else { continue };
+                if name.trim().is_empty() {
+                    continue;
+                }
+                let key = self.field_for(name.trim(), &mut done);
+                if let Some(field) = self.info.field_mut(&key) {
+                    field.value = value.map(|v| v.trim().to_owned()).unwrap_or_default();
+                    done.values += 1;
+                }
+            }
+        }
+        if !outer {
+            self.undo_batch = None;
+        }
+        self.refresh_info();
+        Ok(done)
+    }
+
+    /// 名前か見出しで項目を探す。なければ、その見出しで足す。項目の名前を返す。
+    fn field_for(&mut self, name: &str, done: &mut Imported) -> String {
+        if let Some(f) = self.info.fields.iter().find(|f| f.key == name || f.label.trim() == name) {
+            return f.key.clone();
+        }
+        let key = if valid_key(name) { name.to_owned() } else { self.info.new_key(name) };
+        // バリエーションを選んでいる間に足した項目は、共通にも入る（値は空）。
+        if let Some(common) = &mut self.variants.common_info {
+            common.fields.push(InfoField { key: key.clone(), label: name.to_owned(), value: String::new(), kind: FieldKind::Text });
+        }
+        self.info.fields.push(InfoField { key: key.clone(), label: name.to_owned(), value: String::new(), kind: FieldKind::Text });
+        done.added += 1;
+        key
+    }
+}
+
+/// 流し込みの結果を知らせる文。
+pub(super) fn import_message(done: &Imported) -> String {
+    let mut message = t!("Imported {} value(s)", done.values);
+    if done.added > 0 {
+        message.push_str(&t!(", added {} field(s)", done.added));
+    }
+    if !done.variants.is_empty() {
+        message.push_str(&t!(" for {} variant(s): {}", done.variants.len(), done.variants.join(", ")));
+    }
+    message
+}
+
+/// 表示データの JSON（コマンドの結果）。
+pub(super) fn info_json(data: &InfoData) -> serde_json::Value {
+    serde_json::Value::Array(data.fields.iter().map(|f| serde_json::json!({ "key": f.key, "label": f.label, "value": f.value, "kind": f.kind.name() })).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn csvを読む() {
+        let rows = parse_csv("\u{feff}a,b\r\n\"c,1\",\"say \"\"hi\"\"\nnext\"\n\n,\n");
+        assert_eq!(rows, vec![vec!["a".to_owned(), "b".to_owned()], vec!["c,1".to_owned(), "say \"hi\"\nnext".to_owned()]]);
+    }
+
+    #[test]
+    fn 表示枠を置き_データを変えると組み直し_バリエーションごとに値を持つ() {
+        let mut app = App::new(&super::super::Initial::default());
+        let index = app.add_info_block(None, None, Some([80.0, 60.0]));
+        assert_eq!(app.info.fields.len(), 8, "ひな形が入る");
+        let Picture::Info(first) = app.decals[index].picture.clone() else { panic!() };
+        assert_eq!(first.rows.len(), 8);
+        app.info.field_mut("model").unwrap().value = "HA-30".into();
+        app.refresh_info();
+        let Picture::Info(second) = app.decals[index].picture.clone() else { panic!() };
+        assert!(!Arc::ptr_eq(&first, &second), "値が変わったら組み直す");
+
+        // 1 行 1 項目の流し込み（知らない項目は足す）。
+        let model_label = app.info.field("model").unwrap().label.clone();
+        let done = app.import_info_rows(&[vec![model_label, "HA-31".into()], vec!["Wattage".into(), "10 W".into()]]).unwrap();
+        assert_eq!((done.values, done.added), (2, 1));
+        assert_eq!(app.info.field("model").unwrap().value, "HA-31");
+        assert_eq!(app.info.field("wattage").unwrap().value, "10 W");
+
+        // バリエーションごとの流し込み。
+        let done = app.import_info_rows(&[vec!["variant".into(), "model".into()], vec!["日本向け".into(), "HA-31/JP".into()], vec!["EU".into(), "HA-31/EU".into()]]).unwrap();
+        assert_eq!(done.variants, ["日本向け", "EU"]);
+        assert!(app.variants.active.is_none(), "流し込んだあとは、もとの共通に戻る");
+        assert_eq!(app.info.field("model").unwrap().value, "HA-31");
+        let eu = app.variants.list.iter().find(|v| v.name == "EU").unwrap().id;
+        app.select_variant(Some(eu));
+        assert_eq!(app.info.field("model").unwrap().value, "HA-31/EU");
+        // 保存して開き直しても、値はバリエーションごと。
+        let project = app.project().unwrap();
+        assert_eq!(project.info.field("model").unwrap().value, "HA-31");
+        let mut again = App::new(&super::super::Initial::default());
+        again.apply_project(project);
+        assert_eq!(again.variants.active, Some(eu));
+        assert_eq!(again.info.field("model").unwrap().value, "HA-31/EU");
+        again.select_variant(None);
+        assert_eq!(again.info.field("model").unwrap().value, "HA-31");
+        assert!(again.decals.iter().any(|d| matches!(&d.picture, Picture::Info(art) if art.rows.len() == 9)));
+        // 元に戻すと、値も戻る。
+        again.undo();
+        assert_eq!(again.variants.active, Some(eu));
+    }
+
+    #[test]
+    fn コマンドで表示データを入れ_表示枠を置く() {
+        use serde_json::json;
+        let mut app = App::new(&super::super::Initial::default());
+        let added = app.run_command("person", "info.field.add", json!({ "preset": "appliance_eu" })).unwrap();
+        assert_eq!(added["added"].as_array().unwrap().len(), 7);
+        app.run_command("person", "info.set", json!({ "values": { "model": "HA-30", "ean": "490123456789" } })).unwrap();
+        assert!(app.run_command("person", "info.set", json!({ "values": { "nothing": "x" } })).is_err());
+        app.run_command("person", "info.set", json!({ "values": { "power": "10 W" }, "add": true })).unwrap();
+        let layer = app.run_command("person", "info_block.add", json!({ "fields": ["model", "power", "ean"], "size": [70, 50], "title": "Specifications" })).unwrap();
+        assert_eq!(layer["kind"], "info_block");
+        assert_eq!(layer["info_block"]["fields"], json!(["model", "power", "ean"]));
+        assert_eq!(layer["overflow"], false);
+        let id = layer["id"].as_u64().unwrap();
+        let small = app.run_command("person", "info_block.set", json!({ "id": id, "text_size": 4, "min_size": 3 })).unwrap();
+        assert_eq!(small["info_block"]["text_size"], 4.0);
+        let info = app.run_command("person", "info.get", json!({})).unwrap();
+        assert_eq!(info["fields"].as_array().unwrap().iter().find(|f| f["key"] == "ean").unwrap()["kind"], "ean13");
+        app.run_command("person", "info.field.remove", json!({ "key": "power" })).unwrap();
+        let Picture::Info(art) = &app.decals.last().unwrap().picture else { panic!() };
+        assert_eq!(art.slot.fields, ["model", "ean"], "枠の中の指定からも外れる");
+    }
+
+    #[test]
+    #[ignore]
+    fn 見本の案件を作る() {
+        let mut app = App::new(&super::super::Initial::default());
+        let index = app.add_info_block(None, Some(InfoSlot { title: "仕様".into(), ..InfoSlot::default() }), Some([70.0, 95.0]));
+        for (k, v) in [("product", "USB スピーカー"), ("model", "USP-01/BK"), ("rating", "DC 5 V 2 A（USB 給電）"), ("origin", "中国"), ("maker", "株式会社パケノバ"), ("address", "〒100-0001 東京都千代田区千代田 1-1"), ("contact", "support@example.com"), ("jan", "490123456789")] {
+            app.info.field_mut(k).unwrap().value = v.to_owned();
+        }
+        app.refresh_info();
+        let Picture::Info(art) = &app.decals[index].picture else { panic!() };
+        eprintln!("used {} overflow {} notes {:?}", art.used_size, art.overflow, art.notes);
+        let rows: Vec<InfoField> = art.slot.pick(&app.info).into_iter().cloned().collect();
+        let refs: Vec<&InfoField> = rows.iter().collect();
+        let big = crate::infoblock::render(&mut app.fonts, &art.slot, &refs, [70.0, 95.0], 8.0, 1e8);
+        let mut flat = big.rgba.to_vec();
+        for p in flat.chunks_exact_mut(4) {
+            let a = p[3] as u32;
+            for c in p.iter_mut().take(3) {
+                *c = ((*c as u32 * a + 255 * (255 - a)) / 255) as u8;
+            }
+            p[3] = 255;
+        }
+        std::fs::write("/tmp/info_block.png", super::super::outputs::png_bytes(big.w as u32, big.h as u32, &flat).unwrap()).unwrap();
+        let project = app.project().unwrap();
+        let file = std::fs::File::create("/tmp/info.pknb").unwrap();
+        project.write(std::io::BufWriter::new(file)).unwrap();
+    }
+}

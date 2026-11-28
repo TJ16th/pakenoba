@@ -303,7 +303,7 @@ impl App {
     pub(super) fn views(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
         // 表、裏を出せるのは、デザインの工程だけ。ほかの工程は立体だけ。
-        let shown = if self.workspace == Workspace::Design { self.shown } else { Shown::SOLID_ONLY };
+        let shown = if matches!(self.workspace, Workspace::Design | Workspace::Info) { self.shown } else { Shown::SOLID_ONLY };
         let rs: Option<egui_wgpu::RenderState> = frame.wgpu_render_state().cloned();
         self.render_state.clone_from(&rs);
         self.refresh_art(ui.ctx(), rs.as_ref(), shown);

@@ -174,6 +174,15 @@ pub(super) fn draw_export(painter: &egui::Painter, c: Pos2, stroke: Stroke) {
     painter.add(Shape::line(vec![p(-3.5, -3.5), p(0.0, -7.0), p(3.5, -3.5)], stroke));
 }
 
+/// 表の形のラベル（表示: 製品の情報）。
+pub(super) fn draw_info(painter: &egui::Painter, c: Pos2, stroke: Stroke) {
+    let p = |x: f32, y: f32| c + vec2(x, y);
+    painter.rect_stroke(Rect::from_min_max(p(-6.5, -6.0), p(6.5, 6.0)), 1.0, stroke, StrokeKind::Middle);
+    painter.line_segment([p(-6.5, -2.0), p(6.5, -2.0)], stroke);
+    painter.line_segment([p(-6.5, 2.0), p(6.5, 2.0)], stroke);
+    painter.line_segment([p(-1.5, -6.0), p(-1.5, 6.0)], stroke);
+}
+
 /// 吹き出し（エージェント）。
 pub(super) fn draw_chat(painter: &egui::Painter, c: Pos2, stroke: Stroke) {
     let p = |x: f32, y: f32| c + vec2(x, y);

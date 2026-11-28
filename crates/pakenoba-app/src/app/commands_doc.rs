@@ -163,6 +163,40 @@ fn shrink(w: usize, h: usize, rgba: &[u8], max: usize) -> (usize, usize, Vec<u8>
     (nw, nh, out)
 }
 
+/// 表示枠の設定の JSON。
+pub(super) fn slot_json(slot: &pakenoba_core::info::InfoSlot) -> Value {
+    json!({ "fields": slot.fields, "title": slot.title, "font": slot.font, "text_size": slot.size, "min_size": slot.min_size, "frame": slot.frame, "color": hex(slot.color) })
+}
+
+/// 表示枠の設定に、引数の値を重ねる。
+fn merge_slot(mut slot: pakenoba_core::info::InfoSlot, args: &Value) -> Result<pakenoba_core::info::InfoSlot, String> {
+    if let Some(fields) = args.get("fields") {
+        let list = fields.as_array().ok_or_else(|| t!("\"fields\" is a list of field keys").to_owned())?;
+        slot.fields = list.iter().map(|v| v.as_str().map(str::to_owned).ok_or_else(|| t!("\"fields\" is a list of field keys").to_owned())).collect::<Result<_, _>>()?;
+    }
+    if let Some(title) = args.get("title").and_then(Value::as_str) {
+        slot.title = title.to_owned();
+    }
+    if let Some(font) = args.get("font").and_then(Value::as_str) {
+        (slot.font, slot.style) = (font.to_owned(), String::new());
+    }
+    let range = pakenoba_core::info::INFO_SIZE;
+    if let Some(v) = args.get("text_size").and_then(Value::as_f64) {
+        slot.size = (v as f32).clamp(*range.start(), *range.end());
+    }
+    if let Some(v) = args.get("min_size").and_then(Value::as_f64) {
+        slot.min_size = (v as f32).clamp(*range.start(), *range.end());
+    }
+    slot.min_size = slot.min_size.min(slot.size);
+    if let Some(frame) = args.get("frame").and_then(Value::as_bool) {
+        slot.frame = frame;
+    }
+    if let Some(c) = args.get("color") {
+        slot.color = color(c)?.unwrap_or(slot.color);
+    }
+    Ok(slot)
+}
+
 impl App {
     /// 書き出しの命令の、解像度（`dpi`）と塗り足し（`bleed` mm）。渡されたら、出力の設定を変える。
     fn export_args(&mut self, args: &Value) -> Result<(), String> {
@@ -246,7 +280,7 @@ impl App {
                 if !self.pristine() && !self.open_tab() {
                     return Err(t!("Could not open a new tab").to_owned());
                 }
-                self.apply_project(pakenoba_core::project::Project { shape: super::Dims::for_shape(0, 0.5).shape(), material: Default::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None });
+                self.apply_project(pakenoba_core::project::Project { shape: super::Dims::for_shape(0, 0.5).shape(), material: Default::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None, info: Default::default() });
                 self.file.path = None;
                 self.mark_saved();
                 Ok(Value::Null)
@@ -434,8 +468,138 @@ impl App {
                 let mm = [self.template.max[0] - self.template.min[0], self.template.max[1] - self.template.min[1]];
                 Ok(json!({ "side": if back { "back" } else { "front" }, "width": w, "height": h, "mm": mm, "png_base64": base64(&png), "note": "The flat dieline with artwork and guides (cut lines, fold lines, glue flaps). The back is seen from the back (flipped left to right)." }))
             }
+            "info.get" => Ok(json!({ "variant": self.variants.active, "fields": super::info::info_json(&self.info) })),
+            "info.set" => {
+                let values = args.get("values").and_then(Value::as_object).ok_or_else(|| t!("\"values\" is an object of field keys and values").to_owned())?;
+                let add = args.get("add").and_then(Value::as_bool).unwrap_or(false);
+                let mut pairs = Vec::new();
+                for (key, value) in values {
+                    let value = match value {
+                        Value::String(s) => s.clone(),
+                        Value::Number(n) => n.to_string(),
+                        Value::Null => String::new(),
+                        _ => return Err(t!("The value of \"{key}\" is text")),
+                    };
+                    if self.info.field(key).is_none() && !(add && pakenoba_core::info::valid_key(key)) {
+                        return Err(t!("There is no field \"{key}\" (see info.get)"));
+                    }
+                    pairs.push((key.clone(), value));
+                }
+                self.checkpoint();
+                for (key, value) in pairs {
+                    if self.info.field(&key).is_none() {
+                        let field = pakenoba_core::info::InfoField { key: key.clone(), label: key.clone(), value: String::new(), kind: pakenoba_core::info::FieldKind::Text };
+                        if let Some(common) = &mut self.variants.common_info {
+                            common.fields.push(field.clone());
+                        }
+                        self.info.fields.push(field);
+                    }
+                    if let Some(f) = self.info.field_mut(&key) {
+                        f.value = value;
+                    }
+                }
+                self.refresh_info();
+                Ok(json!({ "fields": super::info::info_json(&self.info) }))
+            }
+            "info.field.add" => {
+                self.checkpoint();
+                let mut added = Vec::new();
+                if let Some(name) = args.get("preset").and_then(Value::as_str) {
+                    let preset = pakenoba_core::info::InfoPreset::from_name(name).ok_or_else(|| t!("\"preset\" is appliance_jp or appliance_eu").to_owned())?;
+                    for f in preset.fields() {
+                        if self.info.field(&f.key).is_none() {
+                            added.push(f.key.clone());
+                            if let Some(common) = &mut self.variants.common_info {
+                                common.fields.push(f.clone());
+                            }
+                            self.info.fields.push(f);
+                        }
+                    }
+                } else {
+                    let label = args.get("label").and_then(Value::as_str).unwrap_or_default().trim().to_owned();
+                    let key = match args.get("key").and_then(Value::as_str) {
+                        Some(k) if !pakenoba_core::info::valid_key(k) => return Err(t!("A field key is lowercase letters, digits and _ (starting with a letter)").to_owned()),
+                        Some(k) if self.info.field(k).is_some() => return Err(t!("There is already a field \"{k}\"")),
+                        Some(k) => k.to_owned(),
+                        None if label.is_empty() => return Err(t!("Give a label or a key").to_owned()),
+                        None => self.info.new_key(&label),
+                    };
+                    let kind = match args.get("kind").and_then(Value::as_str) {
+                        None => pakenoba_core::info::FieldKind::Text,
+                        Some(k) => pakenoba_core::info::FieldKind::from_name(k).ok_or_else(|| t!("\"kind\" is text, ean13, ean8 or upca").to_owned())?,
+                    };
+                    let value = args.get("value").and_then(Value::as_str).unwrap_or_default().to_owned();
+                    let field = pakenoba_core::info::InfoField { key: key.clone(), label: if label.is_empty() { key.clone() } else { label }, value: String::new(), kind };
+                    if let Some(common) = &mut self.variants.common_info {
+                        common.fields.push(field.clone());
+                    }
+                    self.info.fields.push(pakenoba_core::info::InfoField { value, ..field });
+                    added.push(key);
+                }
+                self.refresh_info();
+                Ok(json!({ "added": added }))
+            }
+            "info.field.remove" => {
+                let key = args.get("key").and_then(Value::as_str).ok_or_else(|| t!("\"key\" is missing").to_owned())?.to_owned();
+                if self.info.field(&key).is_none() {
+                    return Err(t!("There is no field \"{key}\" (see info.get)"));
+                }
+                self.checkpoint();
+                self.info.fields.retain(|f| f.key != key);
+                if let Some(common) = &mut self.variants.common_info {
+                    common.fields.retain(|f| f.key != key);
+                }
+                for d in &mut self.decals {
+                    if let Picture::Info(art) = &d.picture
+                        && art.slot.fields.contains(&key)
+                    {
+                        let mut slot = art.slot.clone();
+                        slot.fields.retain(|k| k != &key);
+                        d.picture = Picture::Info(std::sync::Arc::new(crate::infoblock::InfoArt::waiting(&slot)));
+                    }
+                }
+                self.refresh_info();
+                Ok(Value::Null)
+            }
+            "info.import" => {
+                let path = self.checked_path(args, false)?;
+                let done = self.import_info_csv(&path)?;
+                Ok(json!({ "values": done.values, "added_fields": done.added, "variants": done.variants }))
+            }
+            "info_block.add" => {
+                let panel = match args.get("panel") {
+                    Some(p) => {
+                        let p = p.as_str().ok_or_else(|| t!("\"panel\" is a panel name").to_owned())?;
+                        Some(self.template.panels.iter().position(|q| q.name == p).ok_or_else(|| t!("There is no panel named \"{p}\""))?)
+                    }
+                    None => None,
+                };
+                let size = match args.get("size") {
+                    Some(size) => Some(super::commands::pair(size).filter(|s| s[0] > 0.0 && s[1] > 0.0).ok_or_else(|| t!("\"size\" is two numbers above 0 (mm)").to_owned())?),
+                    None => None,
+                };
+                let at = match args.get("at") {
+                    Some(at) => Some(super::commands::pair(at).ok_or_else(|| t!("\"at\" is two numbers").to_owned())?),
+                    None => None,
+                };
+                let slot = merge_slot(pakenoba_core::info::InfoSlot::default(), args)?;
+                let index = self.add_info_block(panel, Some(slot), size);
+                if let Some(at) = at {
+                    self.decals[index].decal.at = at;
+                }
+                Ok(self.layer_json(index))
+            }
+            "info_block.set" => {
+                let index = self.layer_arg(args)?;
+                let Picture::Info(art) = &self.decals[index].picture else { return Err(t!("Layer {} is not an info block", self.decals[index].layer.id)) };
+                let slot = merge_slot(art.slot.clone(), args)?;
+                self.checkpoint();
+                self.decals[index].picture = Picture::Info(std::sync::Arc::new(crate::infoblock::InfoArt::waiting(&slot)));
+                self.refresh_info();
+                Ok(self.layer_json(index))
+            }
             "variant.list" => {
-                let (shared, list) = self.variant_parts();
+                let (shared, list, _) = self.variant_parts();
                 let variants: Vec<Value> = list
                     .iter()
                     .map(|v| {
@@ -496,11 +660,14 @@ impl App {
         let runs = self.variant_runs();
         self.output.all_variants = kept_choice;
         let mut out = Vec::new();
-        for (name, decals) in runs {
+        for (name, decals, info) in runs {
             let target = name.as_deref().map_or_else(|| path.to_path_buf(), |name| super::export::variant_path(path, name));
             let kept = std::mem::replace(&mut self.decals, decals);
+            let kept_info = std::mem::replace(&mut self.info, info);
+            self.refresh_info();
             let result = f(self, &target);
             self.decals = kept;
+            self.info = kept_info;
             out.push(result?);
         }
         Ok(out)

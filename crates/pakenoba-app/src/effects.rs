@@ -393,6 +393,7 @@ pub fn raster(picture: &Picture, size: [f32; 2]) -> Option<(usize, usize, Arc<Ve
     match picture {
         Picture::Image { w, h, rgba, .. } => Some((*w, *h, rgba.clone())),
         Picture::Text(art) => Some((art.w, art.h, art.rgba.clone())),
+        Picture::Info(art) => Some((art.w, art.h, art.rgba.clone())),
         Picture::Group { .. } | Picture::Adjustment => None,
         _ => {
             let scale = PX_PER_MM.min(2048.0 / size[0].max(size[1]).max(1e-3));
@@ -466,6 +467,7 @@ pub(crate) fn picture_key(picture: &Picture, size: [f32; 2]) -> String {
     match picture {
         Picture::Image { rgba, .. } => format!("i{:p}", Arc::as_ptr(rgba)),
         Picture::Text(art) => format!("t{:p}", Arc::as_ptr(art)),
+        Picture::Info(art) => format!("n{:p}", Arc::as_ptr(art)),
         Picture::Shape(spec) => format!("s{spec:?}{:?}", size.map(f32::to_bits)),
         Picture::Logo => format!("l{:?}", size.map(f32::to_bits)),
         Picture::Band => format!("b{:?}", size.map(f32::to_bits)),

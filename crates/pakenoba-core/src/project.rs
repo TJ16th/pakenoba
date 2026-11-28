@@ -32,6 +32,7 @@ use sha2::{Digest, Sha256};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
+use crate::info::{FieldKind, InfoData, InfoField, InfoSlot, InfoValue, INFO_SIZE};
 use crate::material::{Coat, DEFAULT_EMBOSS_EDGE, DEFAULT_EMBOSS_HEIGHT, DEFAULT_WAVE, EMBOSS_EDGE, EMBOSS_HEIGHT, Finish, FinishKind, Foil, Material, Paper};
 use crate::surface::Decal;
 use crate::template::{PillowSize, P2, Template, TuckFlaps};
@@ -199,6 +200,8 @@ pub enum Source {
     Group { open: bool },
     /// 調整レイヤー（`Layer::adjust` を、下の絵すべてに効かせる）。場所と大きさは使わない。
     Adjustment,
+    /// 表示枠（表示データの項目を、この枠の大きさで組んで描く）。
+    Info(InfoSlot),
 }
 
 /// 図形の形。
@@ -837,6 +840,8 @@ pub struct Project {
     pub variants: Vec<Variant>,
     /// いま選んでいるバリエーションの印（None なら共通）。
     pub variant: Option<u32>,
+    /// 表示データ（製品の情報。共通の値）。
+    pub info: InfoData,
 }
 
 /// バリエーション 1 つ。共通の柄に、レイヤーごとの上書きを重ねる。
@@ -847,6 +852,8 @@ pub struct Variant {
     pub name: String,
     /// レイヤーごとの上書き（`Layer::id` で指す）。
     pub layers: Vec<LayerOverride>,
+    /// 表示データの、このバリエーションでの値（共通と違う項目だけ）。
+    pub info: Vec<InfoValue>,
 }
 
 /// バリエーションでの、レイヤー 1 つの上書き。位置や大きさ、調整などは共通のまま。
@@ -996,6 +1003,48 @@ struct Manifest {
     /// いま選んでいるバリエーションの印（共通なら書かない）。
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     active_variant: u32,
+    /// 表示データの項目。
+    #[serde(rename = "info", default, skip_serializing_if = "Vec::is_empty")]
+    info: Vec<InfoFieldEntry>,
+}
+
+/// 表示データの項目 1 つ（ファイルでの形）。
+#[derive(Serialize, Deserialize)]
+struct InfoFieldEntry {
+    key: String,
+    #[serde(default)]
+    label: String,
+    #[serde(default)]
+    value: String,
+    /// `text`（書かない）、`ean13`、`ean8`、`upca`。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    kind: String,
+}
+
+/// バリエーションでの、表示データの値 1 つ（ファイルでの形）。
+#[derive(Serialize, Deserialize)]
+struct InfoValueEntry {
+    key: String,
+    value: String,
+}
+
+/// 表示枠（ファイルでの形）。
+#[derive(Serialize, Deserialize, Default)]
+struct InfoSlotEntry {
+    /// 入れる項目の名前。空ならすべて。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    fields: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    title: String,
+    #[serde(default)]
+    font: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    style: String,
+    size: f64,
+    min_size: f64,
+    color: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    no_frame: bool,
 }
 
 /// バリエーション 1 つ（ファイルでの形）。
@@ -1005,6 +1054,8 @@ struct VariantEntry {
     name: String,
     #[serde(rename = "layer", default, skip_serializing_if = "Vec::is_empty")]
     layers: Vec<VariantLayerEntry>,
+    #[serde(rename = "info", default, skip_serializing_if = "Vec::is_empty")]
+    info: Vec<InfoValueEntry>,
 }
 
 /// バリエーションでの、レイヤー 1 つの上書き（ファイルでの形）。中身は、柄と同じく `asset`、`builtin`、`text`、`shape` のどれか。
@@ -1021,6 +1072,8 @@ struct VariantLayerEntry {
     text: Option<TextEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shape: Option<FigureEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    info: Option<InfoSlotEntry>,
 }
 
 /// 加工のレイヤー 1 つ。
@@ -1230,6 +1283,9 @@ struct DecalEntry {
     /// 図形の柄（`asset`、`builtin` のかわりに書く）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shape: Option<FigureEntry>,
+    /// 表示枠（`asset`、`builtin` のかわりに書く）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    info: Option<InfoSlotEntry>,
     /// レイヤーマスク。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mask: Option<MaskEntry>,
@@ -1713,8 +1769,8 @@ impl Project {
                         _ => None,
                     };
                     let closed = matches!(placed.source, Source::Group { open: false });
-                    let (asset, builtin, text, shape) = picture_fields(&placed.source);
-                    DecalEntry { id: placed.layer.id, asset, builtin, panel, nth, at: tidy2(placed.decal.at), size: tidy2(placed.decal.size), angle: tidy(placed.decal.angle), back: placed.back, name: placed.layer.name.clone(), hidden: placed.layer.hidden, locked: placed.layer.locked, lock_pixels: placed.layer.lock_pixels, lock_position: placed.layer.lock_position, opacity: (placed.layer.opacity < 100).then_some(placed.layer.opacity), fill: (placed.layer.fill < 100).then_some(placed.layer.fill), blend: (placed.layer.blend != Blend::Normal).then(|| placed.layer.blend.key().to_owned()), kind, closed, in_group: false, depth: placed.layer.depth, clipped: placed.layer.clipped, text, shape, mask: placed.layer.mask.as_ref().map(|m| MaskEntry { file: m.file(), width: m.w, height: m.h, invert: m.invert, disabled: !m.enabled }), adjust: placed.layer.adjust.iter().map(AdjustEntry::from).collect(), tile: placed.layer.tile.map(|t| TileEntry { gap: t.gap_mm().map(tidy), shift: t.shift, panel_only: t.panel_only, off: t.off }), traced: placed.layer.traced.as_ref().map(|t| TracedEntry { layer: t.layer, settings: t.settings.clone() }), vector: placed.layer.vector.as_ref().filter(|v| !v.is_plain()).map(VectorEntry::of) }
+                    let PictureFields { asset, builtin, text, shape, info } = picture_fields(&placed.source);
+                    DecalEntry { id: placed.layer.id, asset, builtin, info, panel, nth, at: tidy2(placed.decal.at), size: tidy2(placed.decal.size), angle: tidy(placed.decal.angle), back: placed.back, name: placed.layer.name.clone(), hidden: placed.layer.hidden, locked: placed.layer.locked, lock_pixels: placed.layer.lock_pixels, lock_position: placed.layer.lock_position, opacity: (placed.layer.opacity < 100).then_some(placed.layer.opacity), fill: (placed.layer.fill < 100).then_some(placed.layer.fill), blend: (placed.layer.blend != Blend::Normal).then(|| placed.layer.blend.key().to_owned()), kind, closed, in_group: false, depth: placed.layer.depth, clipped: placed.layer.clipped, text, shape, mask: placed.layer.mask.as_ref().map(|m| MaskEntry { file: m.file(), width: m.w, height: m.h, invert: m.invert, disabled: !m.enabled }), adjust: placed.layer.adjust.iter().map(AdjustEntry::from).collect(), tile: placed.layer.tile.map(|t| TileEntry { gap: t.gap_mm().map(tidy), shift: t.shift, panel_only: t.panel_only, off: t.off }), traced: placed.layer.traced.as_ref().map(|t| TracedEntry { layer: t.layer, settings: t.settings.clone() }), vector: placed.layer.vector.as_ref().filter(|v| !v.is_plain()).map(VectorEntry::of) }
                 })
                 .collect(),
             finishes: self
@@ -1748,13 +1804,15 @@ impl Project {
                         .layers
                         .iter()
                         .map(|o| {
-                            let (asset, builtin, text, shape) = o.source.as_ref().map(picture_fields).unwrap_or_default();
-                            VariantLayerEntry { layer: o.layer, hidden: o.hidden, asset, builtin, text, shape }
+                            let PictureFields { asset, builtin, text, shape, info } = o.source.as_ref().map(picture_fields).unwrap_or_default();
+                            VariantLayerEntry { layer: o.layer, hidden: o.hidden, asset, builtin, text, shape, info }
                         })
                         .collect(),
+                    info: v.info.iter().map(|i| InfoValueEntry { key: i.key.clone(), value: i.value.clone() }).collect(),
                 })
                 .collect(),
             active_variant: self.variant.unwrap_or(0),
+            info: self.info.fields.iter().map(|f| InfoFieldEntry { key: f.key.clone(), label: f.label.clone(), value: f.value.clone(), kind: if f.kind == FieldKind::Text { String::new() } else { f.kind.name().to_owned() } }).collect(),
         }
     }
 
@@ -1863,32 +1921,57 @@ impl Project {
     }
 }
 
-/// 柄の絵の出どころを、ファイルの形（素材の番号、付属の見本、文字、図形）にする。
-fn picture_fields(source: &Source) -> (Option<usize>, Option<String>, Option<TextEntry>, Option<FigureEntry>) {
+/// 柄の絵の出どころの、ファイルでの形（どれか 1 つだけを書く）。
+#[derive(Default)]
+struct PictureFields {
+    asset: Option<usize>,
+    builtin: Option<String>,
+    text: Option<TextEntry>,
+    shape: Option<FigureEntry>,
+    info: Option<InfoSlotEntry>,
+}
+
+/// 柄の絵の出どころを、ファイルの形（素材の番号、付属の見本、文字、図形、表示枠）にする。
+fn picture_fields(source: &Source) -> PictureFields {
     match source {
-        Source::Group { .. } | Source::Adjustment => (None, None, None, None),
-        Source::Asset(index) => (Some(*index), None, None, None),
-        Source::Builtin(name) => (None, Some(name.clone()), None, None),
-        Source::Text(spec) => (
-            None,
-            None,
-            Some(TextEntry { text: spec.text.clone(), font: spec.font.clone(), style: spec.style.clone(), size: tidy(spec.size), color: hex(spec.color), align: spec.align.name().to_owned(), spacing: tidy(spec.spacing), leading: tidy(spec.leading), width: tidy(spec.width), scale: tidy(spec.scale) }),
-            None,
-        ),
+        Source::Group { .. } | Source::Adjustment => PictureFields::default(),
+        Source::Asset(index) => PictureFields { asset: Some(*index), ..Default::default() },
+        Source::Builtin(name) => PictureFields { builtin: Some(name.clone()), ..Default::default() },
+        Source::Text(spec) => PictureFields {
+            text: Some(TextEntry { text: spec.text.clone(), font: spec.font.clone(), style: spec.style.clone(), size: tidy(spec.size), color: hex(spec.color), align: spec.align.name().to_owned(), spacing: tidy(spec.spacing), leading: tidy(spec.leading), width: tidy(spec.width), scale: tidy(spec.scale) }),
+            ..Default::default()
+        },
         Source::Shape(spec) => {
             let kind = match spec.kind {
                 ShapeKind::Rect => "rect",
                 ShapeKind::Ellipse => "ellipse",
             };
-            (None, None, None, Some(FigureEntry { kind: kind.to_owned(), fill: spec.fill.map(hex), stroke: spec.stroke.map(hex), stroke_width: tidy(spec.stroke_width), radius: tidy(spec.radius) }))
+            PictureFields { shape: Some(FigureEntry { kind: kind.to_owned(), fill: spec.fill.map(hex), stroke: spec.stroke.map(hex), stroke_width: tidy(spec.stroke_width), radius: tidy(spec.radius) }), ..Default::default() }
         }
+        Source::Info(slot) => PictureFields {
+            info: Some(InfoSlotEntry { fields: slot.fields.clone(), title: slot.title.clone(), font: slot.font.clone(), style: slot.style.clone(), size: tidy(slot.size), min_size: tidy(slot.min_size), color: hex(slot.color), no_frame: !slot.frame }),
+            ..Default::default()
+        },
     }
+}
+
+/// 表示枠を、ファイルの形から読む。
+fn read_info_slot(entry: &InfoSlotEntry, number: usize, problems: &mut Vec<String>) -> InfoSlot {
+    let clamp = |v: f64, fallback: f32| if v.is_finite() { (v as f32).clamp(*INFO_SIZE.start(), *INFO_SIZE.end()) } else { fallback };
+    let size = clamp(entry.size, 2.5);
+    let color = from_hex(&entry.color).unwrap_or_else(|| {
+        problems.push(t!("The color of info block {number} cannot be read, so it was made black"));
+        [0, 0, 0]
+    });
+    let fields = entry.fields.iter().filter(|k| crate::info::valid_key(k)).cloned().collect();
+    InfoSlot { fields, title: entry.title.clone(), font: entry.font.clone(), style: entry.style.clone(), size, min_size: clamp(entry.min_size, 1.94).min(size), color, frame: !entry.no_frame }
 }
 
 /// 柄の絵の出どころ（素材、付属の見本、文字、図形）を、ファイルの形から読む。読めなければ知らせて None。
 #[allow(clippy::too_many_arguments)]
-fn read_picture(asset: Option<usize>, builtin: &Option<String>, text: &Option<TextEntry>, shape: &Option<FigureEntry>, kept: &[Option<usize>], assets: &[AssetEntry], number: usize, problems: &mut Vec<String>) -> Option<Source> {
+fn read_picture(asset: Option<usize>, builtin: &Option<String>, text: &Option<TextEntry>, shape: &Option<FigureEntry>, info: &Option<InfoSlotEntry>, kept: &[Option<usize>], assets: &[AssetEntry], number: usize, problems: &mut Vec<String>) -> Option<Source> {
     Some(match (asset, builtin) {
+        (None, None) if info.is_some() => Source::Info(read_info_slot(info.as_ref().expect("checked"), number, problems)),
         (None, None) if shape.is_some() => {
             let Some(shape) = shape else { unreachable!() };
             let kind = match shape.kind.as_str() {
@@ -2226,7 +2309,7 @@ fn from_v1<R: Read + Seek>(table: toml::Table, zip: &mut ZipArchive<R>) -> Resul
                 }
                 None => unreachable!(),
             },
-            _ => match read_picture(entry.asset, &entry.builtin, &entry.text, &entry.shape, &kept, &manifest.assets, number, &mut problems) {
+            _ => match read_picture(entry.asset, &entry.builtin, &entry.text, &entry.shape, &entry.info, &kept, &manifest.assets, number, &mut problems) {
                 Some(source) => source,
                 None => continue,
             },
@@ -2318,6 +2401,24 @@ fn from_v1<R: Read + Seek>(table: toml::Table, zip: &mut ZipArchive<R>) -> Resul
         }
     }
 
+    // 表示データ。名前が使えない項目と、名前が重なった項目は外して知らせる。知らない種類は文字にする。
+    let mut info = InfoData::default();
+    for entry in &manifest.info {
+        if !crate::info::valid_key(&entry.key) || info.field(&entry.key).is_some() {
+            problems.push(t!("Info field \"{}\" has a name that cannot be used, so it was removed", entry.key));
+            continue;
+        }
+        let kind = if entry.kind.is_empty() {
+            FieldKind::Text
+        } else {
+            FieldKind::from_name(&entry.kind).unwrap_or_else(|| {
+                problems.push(t!("Info field \"{}\" is a kind this version does not know (\"{}\"), so it was made text", entry.key, entry.kind));
+                FieldKind::Text
+            })
+        };
+        info.fields.push(InfoField { key: entry.key.clone(), label: entry.label.clone(), value: entry.value.clone(), kind });
+    }
+
     // バリエーション。なくなったレイヤーへの上書きは捨てる。印が重なったものは、あとのほうを捨てる。
     let mut variants: Vec<Variant> = Vec::new();
     for entry in &manifest.variants {
@@ -2330,16 +2431,22 @@ fn from_v1<R: Read + Seek>(table: toml::Table, zip: &mut ZipArchive<R>) -> Resul
             if o.layer == 0 || !decals.iter().any(|d| d.layer.id == o.layer) || layers.iter().any(|l: &LayerOverride| l.layer == o.layer) {
                 continue;
             }
-            let has_source = o.asset.is_some() || o.builtin.is_some() || o.text.is_some() || o.shape.is_some();
-            let source = if has_source { read_picture(o.asset, &o.builtin, &o.text, &o.shape, &kept, &manifest.assets, index + 1, &mut problems) } else { None };
+            let has_source = o.asset.is_some() || o.builtin.is_some() || o.text.is_some() || o.shape.is_some() || o.info.is_some();
+            let source = if has_source { read_picture(o.asset, &o.builtin, &o.text, &o.shape, &o.info, &kept, &manifest.assets, index + 1, &mut problems) } else { None };
             if o.hidden.is_some() || source.is_some() {
                 layers.push(LayerOverride { layer: o.layer, hidden: o.hidden, source });
             }
         }
-        variants.push(Variant { id: entry.id, name: entry.name.clone(), layers });
+        let mut values: Vec<InfoValue> = Vec::new();
+        for v in &entry.info {
+            if info.field(&v.key).is_some() && !values.iter().any(|x| x.key == v.key) {
+                values.push(InfoValue { key: v.key.clone(), value: v.value.clone() });
+            }
+        }
+        variants.push(Variant { id: entry.id, name: entry.name.clone(), layers, info: values });
     }
     let variant = (manifest.active_variant != 0 && variants.iter().any(|v| v.id == manifest.active_variant)).then_some(manifest.active_variant);
-    Ok(Opened { project: Project { shape, material, finishes, assets, decals, base, back_base, log: Vec::new(), versions: Vec::new(), variants, variant }, problems })
+    Ok(Opened { project: Project { shape, material, finishes, assets, decals, base, back_base, log: Vec::new(), versions: Vec::new(), variants, variant, info }, problems })
 }
 
 /// グループの入れ子とクリッピングマスクの決まりに合うように、印を直す（読むとき、並べ替えたあと）。
@@ -2461,9 +2568,18 @@ mod tests {
 
     /// 型ごとに、すべてのパネルへ柄を置いた案件。
     /// 見本の案件のバリエーション（レイヤー 1〜3 を上書きする）。
+    fn sample_info() -> InfoData {
+        let mut info = InfoData::default();
+        info.add_preset(crate::info::InfoPreset::ApplianceJapan);
+        info.field_mut("model").unwrap().value = "HA-30".to_owned();
+        info.field_mut("jan").unwrap().value = "4901234567894".to_owned();
+        info.field_mut("address").unwrap().value = "東京都千代田区 1-1\n〒100-0001".to_owned();
+        info
+    }
+
     fn sample_variants() -> Vec<Variant> {
         vec![
-            Variant { id: 1, name: "日本向け".to_owned(), layers: vec![LayerOverride { layer: 1, hidden: Some(true), source: None }] },
+            Variant { id: 1, name: "日本向け".to_owned(), layers: vec![LayerOverride { layer: 1, hidden: Some(true), source: None }], info: vec![InfoValue { key: "model".to_owned(), value: "HA-30/JP".to_owned() }] },
             Variant {
                 id: 2,
                 name: "EU".to_owned(),
@@ -2471,6 +2587,7 @@ mod tests {
                     LayerOverride { layer: 2, hidden: None, source: Some(Source::Asset(2)) },
                     LayerOverride { layer: 3, hidden: Some(false), source: Some(Source::Text(TextSpec { text: "Made in Japan".to_owned(), font: "Noto Sans".to_owned(), style: "Bold".to_owned(), size: 3.0, color: [10, 20, 30], align: TextAlign::Justify, spacing: 20.0, leading: 1.25, width: 30.0, scale: 90.0 })) },
                 ],
+                info: Vec::new(),
             },
         ]
     }
@@ -2552,6 +2669,8 @@ mod tests {
             Adjustment::new(AdjustKind::GradientMap { from: [1, 2, 3], to: [250, 200, 100], reverse: true }),
         ], opacity: 50, blend: Blend::Multiply, ..Layer::default() } });
         decals.push(Placement { decal: Decal { panel: 1, at: [0.5, 0.5], size: [20.0, 10.0], angle: 0.0 }, back: false, source: Source::Shape(shape_spec), layer: Layer { depth: 2, ..Layer::default() } });
+        let slot = InfoSlot { fields: vec!["model".to_owned(), "jan".to_owned()], title: "仕様".to_owned(), font: "Noto Sans JP".to_owned(), style: "Bold".to_owned(), size: 2.2, min_size: 1.5, color: [20, 30, 40], frame: false };
+        decals.push(Placement { decal: Decal { panel: 1, at: [0.5, 0.3], size: [40.0, 25.0], angle: 0.0 }, back: false, source: Source::Info(slot), layer: Layer::default() });
         decals.push(Placement { decal: nowhere, back: false, source: Source::Group { open: true }, layer: Layer { depth: 1, blend: Blend::Screen, ..Layer::default() } });
         decals.push(Placement { decal: nowhere, back: false, source: Source::Adjustment, layer: Layer { depth: 1, clipped: true, adjust: vec![Adjustment::new(AdjustKind::Invert)], ..Layer::default() } });
         decals.push(Placement { decal: nowhere, back: false, source: Source::Group { open: false }, layer: Layer { name: Some("グループ".to_owned()), blend: Blend::PassThrough, opacity: 80, ..Layer::default() } });
@@ -2568,7 +2687,7 @@ mod tests {
             LogEntry { time: "2026-11-24T12:00:00+09:00".to_owned(), actor: "person".to_owned(), command: "layer.blend.set".to_owned(), args: serde_json::json!({ "ids": [1, 2], "blend": "multiply" }) },
             LogEntry { time: "2026-11-24T12:01:00+09:00".to_owned(), actor: "agent:claude".to_owned(), command: "layer.visible".to_owned(), args: serde_json::Value::Null },
         ];
-        Project { shape, material: Material { paper: Paper::Kraft, coat: Coat::GlossPp }, finishes: vec![Finish { id: 900, name: Some("箔".to_owned()), hidden: true, wave: 0, ..Finish::foil(Foil::Hologram, 1) }, Finish { id: 901, height: 0.8, edge: 1.5, ..Finish::emboss(1, true) }, Finish { id: 902, ..Finish::spot_uv(1, true) }, Finish { id: 903, ..Finish::white(1) }], assets, decals, base, back_base, log, versions: Vec::new(), variants: sample_variants(), variant: Some(2) }
+        Project { shape, material: Material { paper: Paper::Kraft, coat: Coat::GlossPp }, finishes: vec![Finish { id: 900, name: Some("箔".to_owned()), hidden: true, wave: 0, ..Finish::foil(Foil::Hologram, 1) }, Finish { id: 901, height: 0.8, edge: 1.5, ..Finish::emboss(1, true) }, Finish { id: 902, ..Finish::spot_uv(1, true) }, Finish { id: 903, ..Finish::white(1) }], assets, decals, base, back_base, log, versions: Vec::new(), variants: sample_variants(), variant: Some(2), info: sample_info() }
     }
 
     fn bytes_of(project: &Project) -> Vec<u8> {
@@ -2679,7 +2798,7 @@ mod tests {
 
     #[test]
     fn 柄も素材もない案件を_保存して開ける() {
-        let project = Project { shape: shape(Kind::TuckBox), material: Material::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None };
+        let project = Project { shape: shape(Kind::TuckBox), material: Material::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None, info: InfoData::default() };
         let opened = reopen(&project);
         assert!(opened.problems.is_empty());
         assert_eq!(opened.project, project);
@@ -3038,7 +3157,7 @@ mod tests {
         big.save(&path).unwrap();
         assert_eq!(Project::open(&path).unwrap().project, big);
         // 小さい案件で上書きしても、前の中身が後ろに残らない。
-        let small = Project { shape: shape(Kind::TuckBox), material: Material::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None };
+        let small = Project { shape: shape(Kind::TuckBox), material: Material::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None, info: InfoData::default() };
         small.save(&path).unwrap();
         assert_eq!(Project::open(&path).unwrap().project, small);
         assert_eq!(fs::read(&path).unwrap(), bytes_of(&small));
@@ -3113,6 +3232,7 @@ mod tests {
             versions: Vec::new(),
             variants: Vec::new(),
             variant: None,
+            info: InfoData::default(),
         }
     }
 

@@ -159,6 +159,15 @@ impl App {
                 let old = std::mem::replace(&mut self.decals[index].picture, Picture::Text(std::sync::Arc::new(sharp)));
                 kept.push((index, old));
             }
+            // 表示枠も、書き出しの細かさで組み直す（組み方は mm で決まるので、画面と同じになる）。
+            if let Picture::Info(art) = &self.decals[index].picture {
+                let (slot, size) = (art.slot.clone(), self.decals[index].decal.size);
+                let rows: Vec<_> = slot.pick(&self.info).into_iter().cloned().collect();
+                let refs: Vec<_> = rows.iter().collect();
+                let sharp = crate::infoblock::render(&mut self.fonts, &slot, &refs, size, ppm, crate::text::EXPORT_MAX_PIXELS);
+                let old = std::mem::replace(&mut self.decals[index].picture, Picture::Info(std::sync::Arc::new(sharp)));
+                kept.push((index, old));
+            }
         }
         let result = f(self);
         for (index, old) in kept {
@@ -246,10 +255,13 @@ impl App {
             return;
         }
         let mut runs = Vec::new();
-        for (name, decals) in self.variant_runs() {
+        for (name, decals, info) in self.variant_runs() {
             let kept = std::mem::replace(&mut self.decals, decals);
+            let kept_info = std::mem::replace(&mut self.info, info);
+            self.refresh_info();
             let sharp = self.with_sharp_text(|app| app.decals.clone());
             self.decals = kept;
+            self.info = kept_info;
             runs.push((name, sharp));
         }
         let copy = ExportCopy { dims: self.dims, runs, finishes: self.finishes.clone(), bases: self.bases.clone(), output: self.output.clone(), project: self.file.path.clone() };

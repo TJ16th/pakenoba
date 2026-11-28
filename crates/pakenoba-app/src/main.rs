@@ -23,6 +23,7 @@ mod gpu;
 mod paint;
 mod print;
 mod text;
+mod infoblock;
 mod vector;
 
 use std::process::ExitCode;

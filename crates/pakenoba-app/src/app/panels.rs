@@ -80,10 +80,11 @@ impl App {
             ui.horizontal(|ui| {
                 ui.set_height(STEP_BAR);
                 ui.spacing_mut().item_spacing.x = 18.0;
-                let steps: [(Workspace, &str, &str, Icon); 3] = [
+                let steps: [(Workspace, &str, &str, Icon); 4] = [
                     (Workspace::Shape, t!("Structure"), "Ctrl+Alt+1", icons::draw_box),
                     (Workspace::Design, t!("Design"), "Ctrl+Alt+2", icons::draw_brush),
-                    (Workspace::Output, t!("Output"), "Ctrl+Alt+3", icons::draw_export),
+                    (Workspace::Info, t!("Info"), "Ctrl+Alt+3", icons::draw_info),
+                    (Workspace::Output, t!("Output"), "Ctrl+Alt+4", icons::draw_export),
                 ];
                 for (workspace, label, keys, icon) in steps {
                     // 「素材」を開いているあいだは、どの工程も選んでいない見た目にする。
@@ -103,7 +104,7 @@ impl App {
                         self.toggle_library();
                     }
                     // バリエーションの切り替え（デザインと出力の工程）。
-                    if matches!(self.workspace, Workspace::Design | Workspace::Output) && !self.library.open {
+                    if matches!(self.workspace, Workspace::Design | Workspace::Info | Workspace::Output) && !self.library.open {
                         self.variant_switcher(ui);
                     }
                 });
@@ -418,6 +419,7 @@ impl App {
         // タイルを足すのは、レイヤーの欄の ◐ のメニュー。
         self.text_properties(ui, index, locked);
         self.shape_properties(ui, index, locked);
+        self.info_block_properties(ui, index, locked);
         self.adjust_properties(ui, index, locked);
     }
 

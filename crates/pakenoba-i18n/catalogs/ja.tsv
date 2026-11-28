@@ -1586,3 +1586,78 @@ blend	Color	カラー
 	There is no variant {}	バリエーション {} はありません
 	"id" is a variant id or null	"id" はバリエーションの id か null です
 	"variants" is shown or all, not "{other}"	"variants" は shown か all です（"{other}" ではなく）
+	 for {} variant(s): {}	（バリエーション {} 個: {}）
+	(none)	（なし）
+	, added {} field(s)	、項目を {} 個足しました
+	A barcode number has only digits: {}	バーコードの番号は数字だけです: {}
+	A field key is lowercase letters, digits and _ (starting with a letter)	項目の名前は、英小文字、数字、_ です（英小文字で始めます）
+	A {} barcode has {} digits ({} without the check digit), not {}	{} のバーコードは {} 桁です（チェックディジットなしで {} 桁）。{} 桁ではありません
+	Add a field	項目を追加
+	Add fields from a template	ひな形から項目を追加
+	Added product information fields	表示データの項目を追加
+	All fields, in order	すべての項目（表示データの順）
+	Appliance (EU product safety)	家電（EU 向け・製品安全）
+	Appliance (Japan)	家電（日本向け）
+	Areas on the package where the product information goes.	パッケージの上で、製品の情報を入れる場所です。
+	Back to the shared value	共通の値に戻す
+	Changed an info block	表示枠を変更
+	Changed the product information	表示データを変更
+	Contact	問い合わせ先
+	Country of origin	原産国
+	Edit the contents…	中身を編集…
+	Enter the product information here. Info blocks on the package show it.	ここに製品の情報を入れます。パッケージの表示枠に、この内容が入ります。
+	Fields in this block	この枠に入れる項目
+	Frame and row lines	枠線と行の区切り線
+	Give a label or a key	見出しか、項目の名前を指定してください
+	Import CSV…	CSV を読み込む…
+	Imported product information	表示データを流し込み
+	Imported {} value(s)	{} 個の値を入れました
+	Info block	表示枠
+	Info blocks	表示枠
+	Info field "{}" has a name that cannot be used, so it was removed	表示データの項目「{}」は、使えない名前なので外しました
+	Info field "{}" is a kind this version does not know ("{}"), so it was made text	表示データの項目「{}」は、この版で知らない種類（{}）なので、文字にしました
+	Info	表示
+	JAN code	JAN コード
+	Label	見出し
+	Layer {} is not an info block	レイヤー {} は表示枠ではありません
+	Made smaller to fit: {:.2} mm (≈ {:.1} pt)	入るように縮めました: {:.2} mm（約 {:.1} pt）
+	Manufacturer / seller	製造・販売元
+	New field	新しい項目
+	No fields yet. Add fields from a template, or add them one by one.	まだ項目がありません。ひな形から足すか、1 つずつ足してください。
+	No info blocks yet.	まだ表示枠がありません。
+	Number (the check digit is added when left out)	番号（チェックディジットは、省けば足します）
+	Opens the Info step, where the product information is entered	製品の情報を入れる「表示」の工程を開きます
+	Place an info block	表示枠を置く
+	Placed an info block	表示枠を配置
+	Printed as {}	{} として印刷します
+	Product information	表示データ
+	Product	品名
+	Rating	定格
+	Remove this field	この項目を削除
+	Removed a product information field	表示データの項目を削除
+	Showing the shared values. Pick a variant at the top to change its values only.	共通の値を表示しています。上でバリエーションを選ぶと、その値だけを変えられます。
+	Smallest size	最小の大きさ
+	Text size	文字の大きさ
+	The barcode number is empty	バーコードの番号が空です
+	The check digit of {} should be {}	{} のチェックディジットは {} のはずです
+	The color of info block {number} cannot be read, so it was made black	表示枠 {number} の色が読めないので、黒にしました
+	The contents do not fit even at the smallest text size ({:.2} mm). Make the info block larger or shorten the contents.	最小の文字の大きさ（{:.2} mm）にしても入りません。表示枠を大きくするか、中身を短くしてください。
+	The field's name, used by import and AI	項目の名前（流し込みと AI が使います）
+	The file has no rows	ファイルに行がありません
+	The size it is set at when it fits	入るときは、この大きさで組みます
+	The value of "{key}" is text	「{key}」の値は文字です
+	The {} barcode is {:.0}% of its normal size (the smallest allowed is 80%). Make the info block wider.	{} のバーコードが標準の {:.0}% です（決まりでは 80% まで）。表示枠を広げてください。
+	There is already a field "{k}"	項目「{k}」はもうあります
+	There is no field "{key}" (see info.get)	項目「{key}」はありません（info.get で確かめてください）
+	Title	表題
+	Two columns (field, value) fill this variant. A header row starting with "variant" and one row per variant fills each variant (missing ones are made).	2 列（項目、値）なら、いまのバリエーションに入れます。1 行目が「variant」で始まり、2 行目からバリエーションごとに 1 行なら、それぞれのバリエーションに入れます（ないものは作ります）。
+	Value	値
+	Values you change now apply only to "{}". Labels, kinds and new fields apply to every variant.	いま変えた値は「{}」だけに効きます。見出し、種類、足した項目は、すべてのバリエーションに効きます。
+	When the contents do not fit, the text is made smaller, but never below this size (legal labels have a minimum size)	入らないときは文字を縮めますが、この大きさより小さくはしません（法定の表示には、文字の大きさの下限があります）
+	"fields" is a list of field keys	"fields" は項目の名前の並びです
+	"key" is missing	"key" がありません
+	"kind" is text, ean13, ean8 or upca	"kind" は text、ean13、ean8、upca のどれかです
+	"preset" is appliance_jp or appliance_eu	"preset" は appliance_jp か appliance_eu です
+	"values" is an object of field keys and values	"values" は、項目の名前と値の組です
+	{} is not UTF-8 text. Save the CSV as UTF-8.	{} は UTF-8 の文字ではありません。CSV を UTF-8 で保存してください。
+	Model number	型番

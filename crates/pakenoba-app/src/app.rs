@@ -23,6 +23,7 @@ mod recovery;
 mod select;
 mod sharp;
 mod variants;
+mod info;
 pub(crate) mod settings;
 mod typing;
 mod shapes;
@@ -385,6 +386,8 @@ enum Workspace {
     Shape,
     /// デザイン: 絵柄を置く。
     Design,
+    /// 表示: 製品の情報（表示データ）を入れ、表示枠に流す。
+    Info,
     /// 出力: 見せるための画像や、型紙を書き出す。
     Output,
 }
@@ -500,6 +503,8 @@ struct Snapshot {
     bases: [Option<base::BaseArt>; 2],
     /// バリエーション（いま選んでいるものと、共通の並び）。
     variants: variants::Variants,
+    /// 表示データ。
+    info: pakenoba_core::info::InfoData,
 }
 
 struct App {
@@ -728,6 +733,8 @@ struct App {
     sharp: sharp::SharpState,
     /// バリエーション（日本向け、EU 向け など）。
     variants: variants::Variants,
+    /// 表示データ（製品の情報。いま選んでいるバリエーションの値を当てたもの）。
+    info: pakenoba_core::info::InfoData,
     /// いまの裏の画像に、柄が描いてあるか。
     back_has_decals: bool,
     fold: f32,
@@ -781,7 +788,7 @@ impl App {
             template,
             surface,
             problems,
-            workspace: [Workspace::Shape, Workspace::Design, Workspace::Output][initial.workspace.min(2)],
+            workspace: [Workspace::Shape, Workspace::Design, Workspace::Output, Workspace::Info][initial.workspace.min(3)],
             tool: Tool::Select,
             shown: initial.views.map(|[solid, front, back]| Shown { solid, front, back }).filter(|s| s.count() > 0).unwrap_or(Shown::SOLID_ONLY),
             flat: [FlatCam::default(); 2],
@@ -804,7 +811,7 @@ impl App {
             asset_selected: None,
             thumb_size: 72.0,
             cams: [(SHAPE_VIEW.0, SHAPE_VIEW.1, 1.0), (initial.yaw, initial.pitch, 1.0), (initial.yaw, initial.pitch, 1.0)],
-            cam_owner: [Workspace::Shape, Workspace::Design, Workspace::Output][initial.workspace.min(2)],
+            cam_owner: [Workspace::Shape, Workspace::Design, Workspace::Output, Workspace::Info][initial.workspace.min(3)],
             debug: initial.debug,
             decals,
             selected: None,
@@ -900,6 +907,7 @@ impl App {
             back_dirty: true,
             sharp: sharp::SharpState::default(),
             variants: variants::Variants::default(),
+            info: Default::default(),
             back_has_decals: false,
             fold: initial.fold.clamp(0.0, 1.0),
             animate_to: None,
@@ -978,7 +986,7 @@ impl App {
 
     /// いまの、柄の状態。
     fn snapshot(&self) -> Snapshot {
-        Snapshot { decals: self.decals.clone(), finishes: self.finishes.clone(), selected: self.selected, extra: self.extra.clone(), dims: self.dims, library: self.library(), bases: self.bases.clone(), variants: self.variants.clone() }
+        Snapshot { decals: self.decals.clone(), finishes: self.finishes.clone(), selected: self.selected, extra: self.extra.clone(), dims: self.dims, library: self.library(), bases: self.bases.clone(), variants: self.variants.clone(), info: self.info.clone() }
     }
 
     /// これから柄を変える。変える前の状態を、元に戻せるように覚える。
@@ -1011,6 +1019,7 @@ impl App {
         }
         self.decals = state.decals;
         self.variants = state.variants;
+        self.info = state.info;
         self.finishes = state.finishes;
         self.finish_selected = self.finish_selected.filter(|&i| i < self.finishes.len());
         self.selected = state.selected.filter(|&i| i < self.decals.len());
@@ -1367,6 +1376,8 @@ impl App {
 
     /// 柄や絵が変わっていたら、箱に貼る画像と、展開図の表示の画像を作り直す。
     fn refresh_art(&mut self, ctx: &egui::Context, rs: Option<&egui_wgpu::RenderState>, shown: Shown) {
+        // 表示枠は、表示データか大きさが変わったら組み直す。
+        self.refresh_info();
         // 素材を運んでいる間は、放したら置かれる柄を、仮に足して描く。
         let with_preview: Vec<Placed>;
         let chosen: Vec<usize>;
@@ -1448,7 +1459,8 @@ impl App {
         if self.cam_owner == self.workspace {
             return;
         }
-        let slot = |w: Workspace| [Workspace::Shape, Workspace::Design, Workspace::Output].iter().position(|x| *x == w).unwrap_or(0);
+        // 表示の工程は、デザインの工程と同じ視点を使う（同じ箱の絵柄を見るので）。
+        let slot = |w: Workspace| [Workspace::Shape, Workspace::Design, Workspace::Output, Workspace::Info].iter().position(|x| *x == w).map_or(0, |i| if i == 3 { 1 } else { i });
         self.cams[slot(self.cam_owner)] = (self.yaw, self.pitch, self.zoom);
         // 型の工程は、いつも決まった斜めの向きから見る（前の工程の向きに引きずられると、上下が分かりにくい）。
         self.cams[0] = (SHAPE_VIEW.0, SHAPE_VIEW.1, 1.0);
@@ -1464,18 +1476,18 @@ impl App {
             return;
         }
         let (plain, command, shift, pressed) = ctx.input(|i| {
-            let pressed = [egui::Key::V, egui::Key::E, egui::Key::T, egui::Key::U, egui::Key::H, egui::Key::Num1, egui::Key::Num2, egui::Key::Num3, egui::Key::Num0, egui::Key::Z, egui::Key::Y, egui::Key::Delete, egui::Key::Backspace, egui::Key::A, egui::Key::Escape].map(|key| i.key_pressed(key));
+            let pressed = [egui::Key::V, egui::Key::E, egui::Key::T, egui::Key::U, egui::Key::H, egui::Key::Num1, egui::Key::Num2, egui::Key::Num3, egui::Key::Num4, egui::Key::Num0, egui::Key::Z, egui::Key::Y, egui::Key::Delete, egui::Key::Backspace, egui::Key::A, egui::Key::Escape].map(|key| i.key_pressed(key));
             (i.modifiers.is_none(), i.modifiers.command, i.modifiers.shift, pressed)
         });
-        let [v, e, t, u, h, one, two, three, zero, z, y, delete, backspace, a, escape] = pressed;
+        let [v, e, t, u, h, one, two, three, four, zero, z, y, delete, backspace, a, escape] = pressed;
         if command && zero {
             // Ctrl+0: 全体を表示。
             self.fit_view();
         }
-        // Ctrl+Alt+1、2、3 で、型、デザイン、出力の工程へ（Lightroom Classic のモジュールの切り替えと同じ形）。
+        // Ctrl+Alt+1、2、3、4 で、型、デザイン、表示、出力の工程へ（Lightroom Classic のモジュールの切り替えと同じ形）。
         let alt = ctx.input(|i| i.modifiers.alt);
         if command && alt {
-            for (pressed, workspace) in [(one, Workspace::Shape), (two, Workspace::Design), (three, Workspace::Output)] {
+            for (pressed, workspace) in [(one, Workspace::Shape), (two, Workspace::Design), (three, Workspace::Info), (four, Workspace::Output)] {
                 if pressed {
                     self.go_to(workspace);
                 }
@@ -1716,6 +1728,10 @@ impl eframe::App for App {
                     self.tool_strip(ui);
                 }
                 self.design_side(ui);
+            }
+            Workspace::Info => {
+                self.info_data_panel(ui);
+                self.info_side(ui);
             }
             Workspace::Output => {
                 self.output_list(ui);

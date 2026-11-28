@@ -180,7 +180,7 @@ impl App {
         let design = self.workspace == Workspace::Design && !self.library.open;
         ui.menu_button(t!("View"), |ui| {
             ui.set_min_width(240.0);
-            for (workspace, label, keys) in [(Workspace::Shape, t!("Structure"), "Ctrl+Alt+1"), (Workspace::Design, t!("Design"), "Ctrl+Alt+2"), (Workspace::Output, t!("Output"), "Ctrl+Alt+3")] {
+            for (workspace, label, keys) in [(Workspace::Shape, t!("Structure"), "Ctrl+Alt+1"), (Workspace::Design, t!("Design"), "Ctrl+Alt+2"), (Workspace::Info, t!("Info"), "Ctrl+Alt+3"), (Workspace::Output, t!("Output"), "Ctrl+Alt+4")] {
                 if check(ui, true, !self.library.open && self.workspace == workspace, label, keys, "") {
                     self.go_to(workspace);
                 }

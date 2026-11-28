@@ -24,6 +24,11 @@ pub(super) fn default_style() -> TextSpec {
     TextSpec { text: String::new(), font: String::new(), style: String::new(), size: 8.0, color: [20, 20, 20], align: TextAlign::Left, spacing: 0.0, leading: 1.5, width: 0.0, scale: 100.0 }
 }
 
+/// フォントを選ぶ（文字の柄以外から使う。表示枠など）。選んだら真。
+pub(super) fn font_picker_for(ui: &mut egui::Ui, spec: &mut TextSpec, fonts: &mut Fonts) -> bool {
+    font_picker(ui, spec, fonts, &[], false)
+}
+
 /// フォントの一覧の 1 行の高さ。
 const FONT_ROW: f32 = 26.0;
 

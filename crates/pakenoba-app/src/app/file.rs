@@ -151,6 +151,7 @@ impl App {
                 .map(Source::Asset),
             Picture::Text(art) => Some(Source::Text(art.spec.clone())),
             Picture::Shape(spec) => Some(Source::Shape(spec.clone())),
+            Picture::Info(art) => Some(Source::Info(art.slot.clone())),
             Picture::Group { open } => Some(Source::Group { open: *open }),
             Picture::Adjustment => Some(Source::Adjustment),
         }
@@ -169,7 +170,7 @@ impl App {
             })
             .collect();
         // バリエーションを選んでいる間は、共通の並びと、上書きに分けて書く。
-        let (shared, list) = self.variant_parts();
+        let (shared, list, info) = self.variant_parts();
         let (variants, _) = self.variants_for_file(&list);
         let decals = shared
             .iter()
@@ -179,7 +180,7 @@ impl App {
                 Ok(Placement { decal: placed.decal, back: placed.back, source, layer: placed.layer.clone() })
             })
             .collect::<Result<Vec<_>, String>>()?;
-        Ok(Project { shape: self.dims.shape(), material: self.material, finishes: self.finishes.clone(), assets, decals, base: self.bases[0].as_ref().map(|b| b.file.clone()), back_base: self.bases[1].as_ref().map(|b| b.file.clone()), log: self.log.clone(), versions: self.versions.clone(), variants, variant: self.variants.active })
+        Ok(Project { shape: self.dims.shape(), material: self.material, finishes: self.finishes.clone(), assets, decals, base: self.bases[0].as_ref().map(|b| b.file.clone()), back_base: self.bases[1].as_ref().map(|b| b.file.clone()), log: self.log.clone(), versions: self.versions.clone(), variants, variant: self.variants.active, info })
     }
 
     /// 状態の印。案件のファイルに入るもの（型、寸法、柄、素材、展開図の絵）から作る。
@@ -210,6 +211,7 @@ impl App {
                 Some(Source::Shape(spec)) => (4u8, spec.kind, spec.fill, spec.stroke, [spec.stroke_width, spec.radius].map(f32::to_bits)).hash(&mut hasher),
                 Some(Source::Group { open }) => (5u8, open).hash(&mut hasher),
                 Some(Source::Adjustment) => 6u8.hash(&mut hasher),
+                Some(Source::Info(slot)) => (7u8, format!("{slot:?}")).hash(&mut hasher),
                 None => 2u8.hash(&mut hasher),
             }
         }
@@ -221,7 +223,14 @@ impl App {
                 for p in &v.picks {
                     (p.layer, p.hidden, p.picture.as_ref().map(|pic| format!("{:?}", self.source_of(pic)))).hash(&mut hasher);
                 }
+                for i in &v.info {
+                    (&i.key, &i.value).hash(&mut hasher);
+                }
             }
+        }
+        // 表示データ（いま選んでいるバリエーションの値）。
+        for f in &self.info.fields {
+            (&f.key, &f.label, &f.value, f.kind.name()).hash(&mut hasher);
         }
         // 版を残した、消した、も保存していない変更に数える（版は案件のファイルに入るため）。
         for version in &self.versions {
@@ -293,6 +302,7 @@ impl App {
                     None => continue,
                 },
                 Source::Shape(spec) => Picture::Shape(spec.clone()),
+                Source::Info(slot) => Picture::Info(std::sync::Arc::new(crate::infoblock::InfoArt::waiting(slot))),
                 Source::Group { open } => Picture::Group { open: *open },
                 Source::Adjustment => Picture::Adjustment,
                 Source::Text(spec) => match self.text_picture(spec) {
@@ -342,15 +352,19 @@ impl App {
                             Source::Builtin(name) if name == "logo" => Some(Picture::Logo),
                             Source::Builtin(name) if name == "band" => Some(Picture::Band),
                             Source::Shape(spec) => Some(Picture::Shape(spec.clone())),
+                            Source::Info(slot) => Some(Picture::Info(std::sync::Arc::new(crate::infoblock::InfoArt::waiting(slot)))),
                             Source::Text(spec) => self.text_picture(spec).ok(),
                             _ => None,
                         });
                         variants::Pick { layer: o.layer, hidden: o.hidden, picture }
                     })
                     .collect(),
+                info: v.info,
             })
             .collect();
+        self.info = project.info;
         self.variants_from_file(list, project.variant);
+        self.refresh_info();
         self.ensure_finish_ids();
 
         // 前の案件の、途中の操作や履歴は持ち越さない。
@@ -567,7 +581,7 @@ impl App {
     /// 起動したときと同じ、まっさらな案件にする（差し込み箱、柄も素材もなし）。型を選ぶところから始める。
     pub(super) fn new_now(&mut self) {
         let shape = Dims::for_shape(0, self.dims.t).shape();
-        self.apply_project(Project { shape, material: Default::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None });
+        self.apply_project(Project { shape, material: Default::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None, info: Default::default() });
         self.file.path = None;
         // タブで並ぶので、2 つ目からは番号を付ける（「名前なし 2」）。
         let n = self.tabs.next_untitled();

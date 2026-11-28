@@ -356,6 +356,41 @@ layer = 7
 text = { text = "Made in Japan", font = "Noto Sans", size = 3.0, color = "#000000", leading = 1.4 }
 ```
 
+### 表示データと表示枠（2026-11-28）
+
+- 表示データ（製品の情報）を `[[info]]` に、項目ごとに書く: `key`（英小文字、数字、`_`）、`label`（見出し）、`value`（値。改行を含めてよい）、`kind`（文字なら書かない。バーコードは `ean13`、`ean8`、`upca`）。名前が使えない項目と重なった項目は外して知らせる。知らない種類は文字として読む。
+- バリエーションごとの値は `[[variant.info]]`（`key`、`value`）。共通と違う項目だけ。ない項目を指す値は捨てる。
+- 表示枠は柄の 1 種類。`[[decal]]` に `[decal.info]` を書く（`asset` などの代わり）: `fields`（入れる項目の名前。空ならすべて）、`title`、`font`、`style`、`size`（文字の大きさ mm）、`min_size`（縮めてよい下限 mm）、`color`、線を引かないなら `no_frame = true`。枠の絵は持たない（開くときに、表示データと枠の大きさから組む）。
+- 足すだけなので、形式の版は 1 のまま。
+
+```toml
+[[info]]
+key = "model"
+label = "型番"
+value = "USP-01/BK"
+
+[[info]]
+key = "jan"
+label = "JAN コード"
+value = "4901234567894"
+kind = "ean13"
+
+[[decal]]
+panel = "背面"
+at = [0.5, 0.5]
+size = [70.0, 60.0]
+angle = 0.0
+back = false
+
+[decal.info]
+fields = ["model", "jan"]
+title = "仕様"
+font = "Noto Sans JP"
+size = 2.5
+min_size = 1.94
+color = "#000000"
+```
+
 ### 設定のテキストの例
 
 ```toml

@@ -31,7 +31,17 @@ pub const SCREEN_TEXT_PPM: f32 = TEXT_PX_PER_MM;
 /// 求めたフォントがないときに使う、ほかのフォント（ある順に使う）。
 const FALLBACK: [&str; 12] = ["Yu Gothic UI", "Yu Gothic", "Meiryo", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP", "Noto Sans JP", "Source Han Sans JP", "Noto Sans", "DejaVu Sans", "Arial", "Liberation Sans"];
 /// 1 mm は何ポイントか（文字の部品はポイントで組む）。
-const PT_PER_MM: f64 = 72.0 / 25.4;
+pub const PT_PER_MM: f64 = 72.0 / 25.4;
+
+/// 組んだ文字（ポイントの座標）。
+pub struct Laid {
+    /// 実際に使ったフォント。
+    pub font_used: String,
+    /// 字形の輪郭。
+    pub outlines: Vec<BezPath>,
+    /// 字形と行の高さを合わせた範囲。原点は 1 行目の始まり（ベースライン）。
+    pub area: Rect,
+}
 
 /// 描いた文字の絵。
 pub struct TextArt {
@@ -126,8 +136,8 @@ impl Fonts {
         self.render_at(spec, TEXT_PX_PER_MM, MAX_PIXELS)
     }
 
-    /// 細かさ（1 mm あたりの画素）を決めて描く（書き出し用）。絵が `max_pixels` を超えるときは、細かさを落とす。
-    pub fn render_at(&mut self, spec: &TextSpec, fine: f32, max_pixels: f32) -> Result<TextArt, String> {
+    /// 文字を組んで、字形の輪郭と、行の高さを含めた範囲（どちらもポイント）と、実際に使ったフォントを返す。
+    pub fn layout(&mut self, spec: &TextSpec) -> Result<Laid, String> {
         let font_used = if self.has(&spec.font) { spec.font.clone() } else { self.default_family().ok_or(t!("No usable font was found"))? };
 
         // 文字の部品で組む（単位はポイント）。
@@ -155,7 +165,7 @@ impl Fonts {
         for line in &laid.lines {
             join(Rect::new(line.x0.min(line.x1), line.baseline - line.ascent, line.x0.max(line.x1), line.baseline + line.descent));
         }
-        let outlines: Vec<&BezPath> = laid.glyphs.iter().map(|g| &g.outline).filter(|o| !o.elements().is_empty()).collect();
+        let outlines: Vec<BezPath> = laid.glyphs.into_iter().map(|g| g.outline).filter(|o| !o.elements().is_empty()).collect();
         for outline in &outlines {
             join(outline.bounding_box());
         }
@@ -166,6 +176,12 @@ impl Fonts {
         }
         let area = area.filter(|a| a.width() > 0.0 || a.height() > 0.0).unwrap_or(Rect::new(0.0, -size_pt * 0.88, size_pt * 0.5, size_pt * 0.12));
         let area = Rect::new(area.x0, area.y0, area.x1.max(area.x0 + size_pt * 0.5), area.y1);
+        Ok(Laid { font_used, outlines, area })
+    }
+
+    /// 細かさ（1 mm あたりの画素）を決めて描く（書き出し用）。絵が `max_pixels` を超えるときは、細かさを落とす。
+    pub fn render_at(&mut self, spec: &TextSpec, fine: f32, max_pixels: f32) -> Result<TextArt, String> {
+        let Laid { font_used, outlines, area } = self.layout(spec)?;
 
         // 画素の細かさ。大きすぎる絵は、細かさを落とす。
         let mm = |pt: f64| (pt / PT_PER_MM) as f32;
@@ -185,7 +201,7 @@ impl Fonts {
         let mut ctx = RenderContext::new(w as u16, h as u16);
         ctx.set_paint(color::OpaqueColor::<color::Srgb>::from_rgb8(spec.color[0], spec.color[1], spec.color[2]));
         ctx.set_transform(place);
-        for outline in outlines {
+        for outline in &outlines {
             ctx.fill_path(outline);
         }
         let mut pixmap = Pixmap::new(w as u16, h as u16);
