@@ -1837,3 +1837,5 @@ blend	Color	カラー
 	The state you see now	いまの状態
 	Undo (Ctrl+Z)	元に戻す（Ctrl+Z）
 	Undo history	作業の履歴
+	Interface size	画面の大きさ
+	Make the whole window smaller or larger: text, buttons and panels. Smaller sizes leave more room on low-resolution screens	文字、ボタン、欄をまとめて小さく・大きくします。小さくすると、解像度の低い画面でも広く使えます

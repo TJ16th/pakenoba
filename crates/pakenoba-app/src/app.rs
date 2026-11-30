@@ -165,6 +165,8 @@ pub fn run(initial: Initial) -> eframe::Result {
         options,
         Box::new(move |cc| {
             setup_style(&cc.egui_ctx);
+            // 画面の大きさは「表示 → 画面の大きさ」で決める（Ctrl+プラスなどで勝手に変わらないように）。
+            cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
             crate::effects::set_wake(&cc.egui_ctx);
             // Windows のタイトルバーも暗い色にする（アプリの中だけ暗くしても、タイトルバーは OS の色のままになる）。
             cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark));
@@ -1610,6 +1612,11 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        // 画面の大きさ（設定）。egui のキーでの拡大は止めてあるので、ここだけで決まる。
+        let zoom = f32::from(self.settings.ui_scale) / 100.0;
+        if (ui.ctx().zoom_factor() - zoom).abs() > 1e-3 {
+            ui.ctx().set_zoom_factor(zoom);
+        }
         // 起動した直後は、ウィンドウが出る前に色を決めても、タイトルバーが白いまま残ることがある。
         // 出てから少しのあいだに、もう一度暗い色を頼む（Windows では、タイトルバーの描き直しも頼まれる）。
         if self.title_theme_frames < 30 {

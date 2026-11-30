@@ -222,7 +222,25 @@ impl App {
             if item(ui, true, t!("Fit to window"), "Ctrl+0", "") {
                 self.fit_view();
             }
+            ui.separator();
+            ui.menu_button(t!("Interface size"), |ui| {
+                for scale in super::settings::UI_SCALES {
+                    if check(ui, true, self.settings.ui_scale == scale, &format!("{scale}%"), "", "") {
+                        self.set_ui_scale(scale);
+                    }
+                }
+            })
+            .response
+            .on_hover_text(t!("Make the whole window smaller or larger: text, buttons and panels. Smaller sizes leave more room on low-resolution screens"));
         });
+    }
+
+    /// 画面の大きさを変えて、設定に覚える。
+    pub(super) fn set_ui_scale(&mut self, scale: u16) {
+        self.settings.ui_scale = scale;
+        if let Err(e) = self.settings.save() {
+            self.say(e);
+        }
     }
 
     /// 「柄」のメニュー。デザインの工程で、柄を選んでいるときに使える。
