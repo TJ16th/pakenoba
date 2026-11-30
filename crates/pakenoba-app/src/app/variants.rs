@@ -41,6 +41,14 @@ pub(super) struct Pick {
     pub picture: Option<Picture>,
 }
 
+/// バリエーションを足す前に、名前を聞く窓。
+#[derive(Default)]
+pub(super) struct NewVariant {
+    pub name: String,
+    /// 開いたばかり（欄に打てるようにする）。
+    pub first: bool,
+}
+
 /// バリエーションの状態（元に戻すための記録にも、まるごと入る）。
 #[derive(Clone, Default)]
 pub(super) struct Variants {
@@ -383,10 +391,44 @@ impl App {
             self.select_variant(target);
         }
         if add {
-            self.add_variant(None);
+            self.new_variant = Some(NewVariant { name: String::new(), first: true });
         }
+        self.new_variant_window(ui.ctx());
         if let Some(id) = remove {
             self.remove_variant(id);
+        }
+    }
+}
+
+impl App {
+    /// バリエーションの名前を聞く窓。名前を入れるまで作れない。使い方の説明も出す。
+    fn new_variant_window(&mut self, ctx: &egui::Context) {
+        let Some(mut dialog) = self.new_variant.take() else { return };
+        let name = dialog.name.trim().to_owned();
+        let taken = self.variants.list.iter().any(|v| v.name == name);
+        let buttons = [super::dialog::Button::accept(t!("Create"), !name.is_empty() && !taken), super::dialog::Button::cancel(t!("Cancel"))];
+        let picked = super::dialog::show(ctx, "new-variant", t!("New variant"), 440.0, &buttons, |ui| {
+            ui.label(egui::RichText::new(t!("Name")).color(super::theme::MUTED));
+            let field = ui.add(egui::TextEdit::singleline(&mut dialog.name).desired_width(f32::INFINITY).hint_text(t!("e.g. Matcha, For the EU, 100 g")));
+            if dialog.first {
+                field.request_focus();
+                dialog.first = false;
+            }
+            if taken {
+                ui.colored_label(super::theme::WARN, t!("There is already a variant with this name."));
+            }
+            ui.add_space(4.0);
+            ui.label(t!("A variant starts from what you see now."));
+            ui.label(t!("While it is selected, showing or hiding a layer and changing its content (text, image) change this variant only. The layers panel marks such layers, and Back to shared undoes it."));
+            ui.label(t!("Moving or resizing a layer, adding one and deleting one change every variant."));
+            ui.small(egui::RichText::new(t!("Switch between variants, and back to Shared, with the menu at the top. Export every variant at once from the PSD and print PDF outputs.")).color(super::theme::FAINT));
+        });
+        match picked.map(|i| buttons[i].role) {
+            Some(super::dialog::Role::Accept) => {
+                self.add_variant(Some(name));
+            }
+            Some(_) => {}
+            None => self.new_variant = Some(dialog),
         }
     }
 }

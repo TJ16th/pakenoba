@@ -1814,3 +1814,10 @@ blend	Color	カラー
 	e.g. Kraft paper look, a hand-drawn green tea leaf on the front, the brand name MIDORI in a simple serif	例: クラフト紙の風合い、正面に手描きの緑茶の葉、ブランド名 MIDORI をシンプルなセリフ体で
 	{count} image(s) arrived. Pick one to put on the faces.	{count} 枚の絵が届きました。面に貼るものを選んでください。
 	Number of images	枚数
+	A variant starts from what you see now.	バリエーションは、いま見えている状態から始まります。
+	Moving or resizing a layer, adding one and deleting one change every variant.	レイヤーを動かす、大きさを変える、足す、消す、はすべてのバリエーションに入ります。
+	New variant	新しいバリエーション
+	Switch between variants, and back to Shared, with the menu at the top. Export every variant at once from the PSD and print PDF outputs.	切り替え（共通へ戻るのも）は上の帯のメニューから。型紙の PSD と入稿用 PDF では、すべてのバリエーションをまとめて書き出せます。
+	There is already a variant with this name.	同じ名前のバリエーションがもうあります。
+	While it is selected, showing or hiding a layer and changing its content (text, image) change this variant only. The layers panel marks such layers, and Back to shared undoes it.	選んでいる間に、レイヤーの表示・非表示や中身（文字、画像）を変えると、このバリエーションだけが変わります。そのレイヤーにはレイヤーの欄で印が付き、「共通に戻す」で元に戻せます。
+	e.g. Matcha, For the EU, 100 g	例: 抹茶、EU 向け、100 g

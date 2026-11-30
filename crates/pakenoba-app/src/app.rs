@@ -742,6 +742,8 @@ struct App {
     sharp: sharp::SharpState,
     /// バリエーション（日本向け、EU 向け など）。
     variants: variants::Variants,
+    /// バリエーションを足す前に、名前を聞く窓。
+    new_variant: Option<variants::NewVariant>,
     /// 表示データ（製品の情報。いま選んでいるバリエーションの値を当てたもの）。案件の段の値だけで、シリーズの値は `series` に。
     info: pakenoba_core::info::InfoData,
     /// 入っているシリーズ。
@@ -924,6 +926,7 @@ impl App {
             back_dirty: true,
             sharp: sharp::SharpState::default(),
             variants: variants::Variants::default(),
+            new_variant: None,
             info: Default::default(),
             series: None,
             series_move: Vec::new(),
