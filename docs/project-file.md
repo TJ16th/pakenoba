@@ -391,6 +391,44 @@ min_size = 1.94
 color = "#000000"
 ```
 
+### シリーズ（2026-11-28）
+
+いくつもの案件を束ねる **シリーズのファイル**（`.pknbs`）と、案件の側の印。
+
+- シリーズのファイルは、設定のテキスト（TOML）だけ（ZIP ではない）。`format = "pakenoba-series"`、`version = 1`、`name`、入っている案件 `[[member]]`（`path`: シリーズのファイルのある場所からの相対パス、区切りは `/`）、共通の表示データ `[[info]]`（案件の `[[info]]` と同じ形）。
+- 案件には `[series]` を書く: `path`（案件のファイルのある場所から、シリーズのファイルへの相対パス）、`name`、`updated`（写した日時）、シリーズの表示データの写し `[[series.info]]`。シリーズのファイルが見つからないときは、この写しを使う。
+- 表示データは、シリーズ → 案件 → バリエーションの順に受け継ぐ。案件の `[[info]]` に同じ `key` があれば、シリーズの値を上書きする。
+- 案件はほかの案件を参照しない。参照は「シリーズ → 案件」と、案件の `[series]` だけ。
+- 足すだけなので、案件の形式の版は 1 のまま。
+
+```toml
+# スピーカー.pknbs
+format = "pakenoba-series"
+version = 1
+name = "USB スピーカー"
+
+[[member]]
+path = "S/speaker-S.pknb"
+
+[[info]]
+key = "maker"
+label = "製造・販売元"
+value = "株式会社パケノバ"
+```
+
+```toml
+# speaker-S.pknb の中の project.toml（一部）
+[series]
+path = "../スピーカー.pknbs"
+name = "USB スピーカー"
+updated = "2026-11-28T14:00:00+09:00"
+
+[[series.info]]
+key = "maker"
+label = "製造・販売元"
+value = "株式会社パケノバ"
+```
+
 ### 設定のテキストの例
 
 ```toml
