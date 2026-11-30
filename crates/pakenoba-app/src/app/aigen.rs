@@ -1,7 +1,7 @@
 //! 画像生成 AI（GPT Image、Nano Banana など）で描いた絵を、面へ貼る流れ。
 //!
 //! パケノバは形と面の場所を知っているので、AI には「描く場所」が分かる下絵を渡し、描いた絵を面へ戻す。
-//! AI を呼ぶのはパケノバではなく、MCP でつないだエージェント（パケノバに API キーを持たせない）。
+//! AI を呼ぶのは、MCP でつないだエージェントか、パケノバ自身（GPT Image。imagegen.rs。キーはエージェントの欄と同じ OpenAI のキー）。
 //!
 //! 1. 平らな並べ絵（おすすめ）: 箱の外側の面を、組み立てたときの向きで 1 枚に並べた下絵（組み立て向きの PSD と同じ並び）。
 //!    画像の編集が得意なモデルは、平らな並びの位置をよく守るので、戻すのも確実。画像の縦横比は、
@@ -74,7 +74,7 @@ pub(super) struct Exported {
 }
 
 /// 画像を読む（PNG、JPEG、PSD。WebP は読めないので、PNG にしてもらう）。
-fn read_image(path: &Path) -> Result<(usize, usize, Vec<u8>), String> {
+pub(super) fn read_image(path: &Path) -> Result<(usize, usize, Vec<u8>), String> {
     let bytes = std::fs::read(path).map_err(|e| t!("Could not read {}: {e}", path.display()))?;
     match super::decode_image(&bytes)? {
         Picture::Image { w, h, rgba, .. } => Ok((w, h, rgba.to_vec())),
@@ -125,7 +125,7 @@ pub(super) fn silhouette_overlap(img: &[u8], iw: usize, ih: usize, mask: &[u8], 
 
 impl App {
     /// 平らな並べ絵の、キャンバス（画像）の決まり。長い辺が `long` 画素。
-    fn layout_spec(&self, long: usize) -> (LayoutSpec, &'static str) {
+    pub(super) fn layout_spec(&self, long: usize) -> (LayoutSpec, &'static str) {
         let atlas = self.atlas();
         let span = [atlas.hi[0] - atlas.lo[0], atlas.hi[1] - atlas.lo[1]];
         // 余白は、少なくとも 4 mm、箱の大きさの 4 %。

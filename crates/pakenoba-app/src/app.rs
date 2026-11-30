@@ -25,6 +25,7 @@ mod sharp;
 mod variants;
 mod info;
 mod aigen;
+mod imagegen;
 mod series;
 mod compare;
 pub(crate) mod settings;
@@ -693,6 +694,8 @@ struct App {
     last_view: Option<(PathBuf, viewgen::ViewSpec)>,
     /// 最後に書き出した、平らな並べ絵（AI 用）。
     last_layout: Option<(PathBuf, aigen::LayoutSpec)>,
+    /// 画像の生成（GPT Image）の窓と、動いている依頼。
+    imagegen: imagegen::ImageGen,
     /// 見本パックを取ってきている途中（終わると、中身か失敗の知らせが届く）。
     pack_job: Option<std::sync::mpsc::Receiver<Result<Vec<u8>, String>>>,
     /// 外のアプリで開いている素材と、最後に見た時刻。
@@ -898,6 +901,7 @@ impl App {
             export_job: None,
             last_view: None,
             last_layout: None,
+            imagegen: imagegen::ImageGen::default(),
             pack_job: None,
             fonts: Default::default(),
             text_style: typing::default_style(),
@@ -1722,6 +1726,11 @@ impl eframe::App for App {
         self.poll_agent();
         if !self.home && !self.library.open {
             self.agent_panel(ui);
+        }
+        self.key_window(ui.ctx());
+        self.poll_imagegen(ui.ctx());
+        if !self.home && !self.library.open {
+            self.imagegen_window(ui.ctx());
         }
         if self.home {
             self.home_screen(ui);

@@ -1784,3 +1784,33 @@ blend	Color	カラー
 	This is not a layout.json written by PAKENOBA	パケノバが書いた layout.json ではありません
 	"long" is 1024, 1536, 2048 or 4096	"long" は 1024、1536、2048、4096 のどれかです
 	"size" is 1024x768, 1536x1152, 2048x1536 or 1024x1024, not "{other}"	"size" は 1024x768、1536x1152、2048x1536、1024x1024 のどれかです（"{other}" ではなく）
+	Blank faces	白紙の面
+	Could not find a folder to keep the images in	絵を残すフォルダが見つかりませんでした
+	Could not write {}: {e}	{} を書けませんでした: {e}
+	Describe the design first.	先にデザインの説明を書いてください。
+	English works best, but any language is fine. Keep text on the box short; small text is better put in with the info blocks.	英語がいちばん効きますが、日本語でもかまいません。箱の上の文字は短くしてください。小さな文字は表示枠で入れる方が確実です。
+	Generate	生成する
+	Generate artwork (GPT Image)	絵を生成（GPT Image）
+	Generate artwork with GPT Image…	GPT Image で絵を生成…
+	Generating… {} s (usually under a minute or two)	生成しています… {} 秒（ふつうは 1〜2 分以内）
+	High	高
+	Kept in {}	保存先: {}
+	Low	低
+	Medium	中
+	No OpenAI API key yet.	OpenAI の API キーがまだありません。
+	On the faces	面に貼りました
+	OpenAI API key: saved	OpenAI の API キー: 保存済み
+	PAKENOBA sends the flat layout to OpenAI, shows the images that come back, and puts the one you pick on the faces. Needs an OpenAI API key	パケノバが平らな並べ絵を OpenAI に送り、返ってきた絵を並べ、選んだものを面に貼ります。OpenAI の API キーが要ります
+	Pick an image to put on the faces. You can try another one; each is undone with Ctrl+Z.	面に貼る絵を選んでください。別の絵も試せます。どれも Ctrl+Z で元に戻せます。
+	Put image {} on {faces} face(s). Press Ctrl+Z to undo.	{} 枚目の絵を {faces} 面に貼りました。Ctrl+Z で元に戻せます。
+	Put on the faces	面に貼る
+	Quality	品質
+	Sends the flat layout of the faces to OpenAI and has GPT Image paint the artwork. Only the faces are taken back, so the shape stays as it is. Usage is charged to the OpenAI account of the key.	面の平らな並べ絵を OpenAI に送り、GPT Image に絵を描かせます。戻すのは面の中だけなので、形は変わりません。料金は、キーの持ち主の OpenAI のアカウントにかかります。
+	Start from	描き始め
+	The answer had no image	答えに絵がありませんでした
+	The current artwork	いまの絵
+	The image in the answer could not be decoded	答えの絵をほどけませんでした
+	The request stopped unexpectedly	依頼が途中で止まりました
+	e.g. Kraft paper look, a hand-drawn green tea leaf on the front, the brand name MIDORI in a simple serif	例: クラフト紙の風合い、正面に手描きの緑茶の葉、ブランド名 MIDORI をシンプルなセリフ体で
+	{count} image(s) arrived. Pick one to put on the faces.	{count} 枚の絵が届きました。面に貼るものを選んでください。
+	Number of images	枚数

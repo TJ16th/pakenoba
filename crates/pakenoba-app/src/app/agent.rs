@@ -80,6 +80,11 @@ fn load_key(provider: Provider) -> Option<String> {
     std::env::var(provider.env()).ok().filter(|k| !k.trim().is_empty())
 }
 
+/// OpenAI のキー（エージェントの欄と、画像の生成で同じものを使う）。
+pub(super) fn openai_key() -> Option<String> {
+    load_key(Provider::OpenAi)
+}
+
 fn store_key(provider: Provider, key: &str) -> Result<(), String> {
     let entry = keyring::Entry::new("PAKENOBA", provider.key()).map_err(|e| e.to_string())?;
     entry.set_password(key.trim()).map_err(|e| e.to_string())
@@ -455,7 +460,6 @@ impl App {
         egui::Panel::right("agent").resizable(true).default_size(340.0).size_range(280.0..=560.0).frame(super::theme::side_frame()).show(ui, |ui| {
             super::panels::boxed(ui, t!("Agent"), true, |ui| self.agent_body(ui));
         });
-        self.key_window(ui.ctx());
     }
 
     fn agent_body(&mut self, ui: &mut egui::Ui) {
@@ -589,9 +593,14 @@ impl App {
         });
     }
 
+    /// OpenAI のキーを入れる窓を開く（画像の生成から）。
+    pub(super) fn ask_openai_key(&mut self) {
+        self.agent.key_dialog = Some(KeyDialog::new(Provider::OpenAi));
+    }
+
     /// API のキーを入れる窓（PhotoCraft のパスワードの窓と同じ形: 題の帯、伏せ字の欄と見る切り替え、右にそろえたボタン）。
     /// 入れたキーは、OS の鍵の保管庫にしまう。打った文字は、窓を閉じたら消す（メモリーにも残さない）。
-    fn key_window(&mut self, ctx: &egui::Context) {
+    pub(super) fn key_window(&mut self, ctx: &egui::Context) {
         let Some(mut dialog) = self.agent.key_dialog.take() else { return };
         let provider = dialog.provider;
         let typed = !dialog.text.trim().is_empty();
