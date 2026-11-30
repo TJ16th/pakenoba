@@ -92,7 +92,9 @@ impl App {
                         self.go_to(workspace);
                     }
                 }
-                // 元に戻すとやり直すは、「編集」のメニューと Ctrl+Z に移した。
+                // 元に戻す、やり直す（「編集」のメニューと Ctrl+Z でも）。
+                ui.add_space(10.0);
+                self.undo_redo_buttons(ui);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     ui.spacing_mut().item_spacing.x = 14.0;

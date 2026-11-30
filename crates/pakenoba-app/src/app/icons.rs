@@ -399,6 +399,31 @@ pub(super) fn draw_menu(painter: &egui::Painter, c: Pos2, stroke: Stroke) {
     }
 }
 
+/// 元に戻す（左へ回る矢印）。
+pub(super) fn draw_undo(painter: &egui::Painter, c: Pos2, stroke: Stroke) {
+    draw_back_arrow(painter, c, stroke, false);
+}
+
+/// やり直す（右へ回る矢印）。
+pub(super) fn draw_redo(painter: &egui::Painter, c: Pos2, stroke: Stroke) {
+    draw_back_arrow(painter, c, stroke, true);
+}
+
+fn draw_back_arrow(painter: &egui::Painter, c: Pos2, stroke: Stroke, right: bool) {
+    let flip = if right { -1.0 } else { 1.0 };
+    let p = |x: f32, y: f32| c + vec2(x * flip, y);
+    // 上の弧（左から右下へ回り込む）と、左上の矢じり。
+    let arc: Vec<Pos2> = (0..=12)
+        .map(|i| {
+            let a = std::f32::consts::PI * (1.0 - i as f32 / 12.0 * 1.15);
+            p(a.cos() * 5.5 + 0.5, -a.sin() * 4.5 + 1.5)
+        })
+        .collect();
+    let start = arc[0];
+    painter.add(Shape::line(arc, stroke));
+    painter.add(Shape::line(vec![start + vec2(-3.0 * flip, -3.0), start, start + vec2(3.0 * flip, -2.0)], stroke));
+}
+
 /// 欄の見出しのタブの帯（PhotoCraft の「Layers | Channels | Paths ≡」と同じ形）。押されたタブの番号を返す。
 pub(super) fn panel_tabs(ui: &mut egui::Ui, tabs: &[&str], active: usize) -> Option<usize> {
     let height = 30.0;

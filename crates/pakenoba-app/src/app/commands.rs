@@ -309,6 +309,8 @@ impl App {
 
     /// 操作の記録に 1 件足す。続けて同じ人が同じものを同じコマンドで変えたときは、前の 1 件を書き換える。
     pub(crate) fn log_op(&mut self, actor: &str, command: &str, args: Value) {
+        // 作業の履歴（元に戻す記録）にも、同じ名前を付ける（いまのフレームで積んだ記録だけ）。
+        self.history.label(super::oplog::command_label(command));
         if !self.settings.record_log {
             return;
         }

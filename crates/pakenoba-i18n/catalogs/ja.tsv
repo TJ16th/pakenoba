@@ -1824,3 +1824,16 @@ blend	Color	カラー
 	The layer now shows in every variant.	このレイヤーを、すべてのバリエーションに出しました。
 	This layer shows only in this variant. Show it in every variant and in Shared	このレイヤーは、このバリエーションにだけ出ています。すべてのバリエーションと共通に出します
 	◆ Editing the variant {name}	◆ バリエーション「{name}」を編集中
+	(Earlier steps are no longer kept)	（これより前の手順は残っていません）
+	Changed	変更
+	Changed layer settings	レイヤーの設定を変えた
+	Changed the content of a layer	レイヤーの中身を変えた
+	Changed the dieline artwork	展開図の絵を変えた
+	Click to go back to right after this step (Ctrl+Z steps back one at a time)	押すと、この手順のすぐあとまで戻ります（Ctrl+Z は 1 つずつ戻ります）
+	Click to redo up to this step	押すと、この手順までやり直します
+	Opened	開いたとき
+	Redo (Ctrl+Shift+Z)	やり直す（Ctrl+Shift+Z）
+	Replaced an asset	素材を差し替えた
+	The state you see now	いまの状態
+	Undo (Ctrl+Z)	元に戻す（Ctrl+Z）
+	Undo history	作業の履歴

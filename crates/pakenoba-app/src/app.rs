@@ -26,6 +26,7 @@ mod variants;
 mod info;
 mod aigen;
 mod imagegen;
+mod steps;
 mod series;
 mod compare;
 pub(crate) mod settings;
@@ -744,6 +745,8 @@ struct App {
     variants: variants::Variants,
     /// バリエーションを足す前に、名前を聞く窓。
     new_variant: Option<variants::NewVariant>,
+    /// 右の列の下の欄のタブ（0 はレイヤー、1 は履歴）。
+    side_tab: usize,
     /// 表示データ（製品の情報。いま選んでいるバリエーションの値を当てたもの）。案件の段の値だけで、シリーズの値は `series` に。
     info: pakenoba_core::info::InfoData,
     /// 入っているシリーズ。
@@ -927,6 +930,7 @@ impl App {
             sharp: sharp::SharpState::default(),
             variants: variants::Variants::default(),
             new_variant: None,
+            side_tab: 0,
             info: Default::default(),
             series: None,
             series_move: Vec::new(),
@@ -1732,6 +1736,7 @@ impl eframe::App for App {
         }
         self.key_window(ui.ctx());
         self.adopt_new_layers();
+        self.settle_history();
         self.poll_imagegen(ui.ctx());
         if !self.home && !self.library.open {
             self.imagegen_window(ui.ctx());
