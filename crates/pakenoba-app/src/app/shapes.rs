@@ -109,13 +109,13 @@ fn shape_controls(ui: &mut egui::Ui, spec: &mut ShapeSpec, compact: bool) -> boo
 
 impl App {
     /// 図形の柄を、パネル `panel` の、展開図の上の点 `at` を中心に置き、選ぶ。
-    pub(super) fn add_shape_at(&mut self, panel: usize, at: P2, back: bool) {
+    pub(super) fn add_shape_at(&mut self, panel: usize, at: P2, back: bool, angle: f32) {
         self.checkpoint();
         let mut decal = Decal {
             panel,
             at: [0.5, 0.5],
             size: FIRST_SIZE,
-            angle: 0.0,
+            angle,
         };
         decal.set_center(&self.template, at);
         self.decals.push(Placed {
@@ -230,7 +230,7 @@ mod tests {
             angle: 0.0,
         }
         .center(&app.template);
-        app.add_shape_at(panel, at, false);
+        app.add_shape_at(panel, at, false, 0.0);
         let index = app.decals.len() - 1;
         assert_eq!(app.decals.len(), before + 1);
         assert_eq!(app.decals[index].decal.size, FIRST_SIZE);

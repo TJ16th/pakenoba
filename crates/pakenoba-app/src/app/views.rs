@@ -434,6 +434,17 @@ impl App {
             let (origin, dir) = ray(pos);
             pick_side(template, &mesh, origin, dir)
         };
+        // 画面の点 `pos`（面 `panel` の `at`）に置く柄の向き: 画面で見て上が上になるように（面の辺にそろえて、90 度刻み）。
+        // 画面で少し上（だめなら下）の点が、展開図ではどちらの向きかを調べる。
+        let upright = |pos: Pos2, panel: usize, at: [f32; 2], back: bool| {
+            let upward = [(-6.0f32, 1.0f32), (6.0, -1.0)].into_iter().find_map(|(dy, sign)| {
+                let (p, a, b) = under(pos + vec2(0.0, dy))?;
+                let d = [(a[0] - at[0]) * sign, (a[1] - at[1]) * sign];
+                (p == panel && b == back && d[0].hypot(d[1]) > 1e-3).then_some(d)
+            });
+            let quarter = std::f32::consts::FRAC_PI_2;
+            upward.map_or(0.0, |d| ((-d[0]).atan2(d[1]) / quarter).round() * quarter)
+        };
         let pointer = response.interact_pointer_pos().or(response.hover_pos());
         let hit = pointer.and_then(under);
         if response.hovered() || response.dragged() {
@@ -551,10 +562,14 @@ impl App {
         let shape_click = response.clicked() && self.tool == Tool::Shape && !decal_under.is_some_and(|(index, _)| matches!(self.decals[index].picture, Picture::Shape(_)));
         if response.clicked() && on_handle.is_some() {
             // つまみを押しただけなら、選び直さない。
-        } else if text_click && let Some((panel, at, back)) = hit {
-            self.add_text_at(panel, at, back);
-        } else if shape_click && let Some((panel, at, back)) = hit {
-            self.add_shape_at(panel, at, back);
+        } else if (text_click || shape_click) && let (Some((panel, at, back)), Some(pos)) = (hit, pointer) {
+            // 向きは、素材を運んで置くときと同じく、画面で見て上が上（面の辺にそろえて 90 度刻み）。
+            let angle = upright(pos, panel, at, back);
+            if text_click {
+                self.add_text_at(panel, at, back, angle);
+            } else {
+                self.add_shape_at(panel, at, back, angle);
+            }
         } else if response.clicked() && self.workspace == Workspace::Shape && self.dims.sides == super::IMPORTED {
             // 型の画面で、読み込んだ型なら、押した面の折り線を選ぶ。
             self.pick_fold(hit.map(|(panel, _, _)| panel));
@@ -590,15 +605,7 @@ impl App {
         // 向きは、画面で見て上が上になるようにする（面の辺にそろえて、90 度刻み）。
         let candidate = carry.and_then(|(asset, pos)| {
             let (panel, at, back) = under(pos)?;
-            // 画面で少し上（だめなら下）の点が、展開図ではどちらの向きかを調べる。
-            let upward = [(-6.0f32, 1.0f32), (6.0, -1.0)].into_iter().find_map(|(dy, sign)| {
-                let (p, a, b) = under(pos + vec2(0.0, dy))?;
-                let d = [(a[0] - at[0]) * sign, (a[1] - at[1]) * sign];
-                (p == panel && b == back && d[0].hypot(d[1]) > 1e-3).then_some(d)
-            });
-            let quarter = std::f32::consts::FRAC_PI_2;
-            let angle = upward.map_or(0.0, |d| ((-d[0]).atan2(d[1]) / quarter).round() * quarter);
-            self.asset_decal(asset, panel, at, back, angle)
+            self.asset_decal(asset, panel, at, back, upright(pos, panel, at, back))
         });
         let candidate = candidate.map(|mut placed| {
             let ppm = px_per_mm(&mvp, rect, &frame_of(&placed.decal));
@@ -838,9 +845,10 @@ impl App {
         if response.clicked() && on_handle.is_some() {
             // つまみを押しただけなら、選び直さない。
         } else if text_click && let Some((panel, at)) = hit {
-            self.add_text_at(panel, at, back);
+            // 展開図の表示では、画面の上が展開図の上。
+            self.add_text_at(panel, at, back, 0.0);
         } else if shape_click && let Some((panel, at)) = hit {
-            self.add_shape_at(panel, at, back);
+            self.add_shape_at(panel, at, back, 0.0);
         } else if response.clicked() && self.tool != Tool::Hand && !brushing {
             let shift = ui.input(|i| i.modifiers.shift);
             self.select_click(decal_under.map(|(index, _)| index), shift);

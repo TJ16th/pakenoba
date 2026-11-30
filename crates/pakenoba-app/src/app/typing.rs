@@ -203,8 +203,8 @@ impl App {
         TextSpec { text: pakenoba_i18n::tr(FIRST_WORDS).to_owned(), ..self.text_style.clone() }
     }
 
-    /// 文字の柄を、パネル `panel` の、展開図の上の点 `at` を中心に置き、選んで、文字を打てるようにする。
-    pub(super) fn add_text_at(&mut self, panel: usize, at: P2, back: bool) {
+    /// 文字の柄を、パネル `panel` の、展開図の上の点 `at` を中心に、向き `angle` で置き、選んで、文字を打てるようにする。
+    pub(super) fn add_text_at(&mut self, panel: usize, at: P2, back: bool, angle: f32) {
         let spec = self.new_style();
         let picture = match self.text_picture(&spec) {
             Ok(picture) => picture,
@@ -213,7 +213,7 @@ impl App {
         let Picture::Text(art) = &picture else { return };
         let size = art.size_mm;
         self.checkpoint();
-        let mut decal = Decal { panel, at: [0.5, 0.5], size, angle: 0.0 };
+        let mut decal = Decal { panel, at: [0.5, 0.5], size, angle };
         decal.set_center(&self.template, at);
         self.decals.push(Placed { decal, picture, back, layer: Default::default() });
         self.select_only(Some(self.decals.len() - 1));
@@ -338,7 +338,7 @@ mod tests {
         }
         let panel = app.template.panels.iter().position(|p| p.name == "正面").unwrap();
         let at = Decal { panel, at: [0.5, 0.5], size: [1.0, 1.0], angle: 0.0 }.center(&app.template);
-        app.add_text_at(panel, at, false);
+        app.add_text_at(panel, at, false, 0.0);
         let index = app.decals.len() - 1;
         assert!(matches!(&app.decals[index].picture, Picture::Text(art) if art.spec.text == FIRST_WORDS));
         assert!(app.focus_text, "置いたら、すぐ打てるようにする");

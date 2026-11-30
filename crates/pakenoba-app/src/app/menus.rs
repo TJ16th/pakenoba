@@ -370,7 +370,7 @@ mod tests {
         let mut app = App::new(&Initial::default());
         app.workspace = Workspace::Design;
         let at = pakenoba_core::surface::Decal { panel: 0, at: [0.5, 0.5], size: [1.0, 1.0], angle: 0.0 }.center(&app.template);
-        app.add_shape_at(0, at, false);
+        app.add_shape_at(0, at, false, 0.0);
         let index = app.decals.len() - 1;
         let before = app.decals[index].decal.angle;
         app.rotate_selected();
