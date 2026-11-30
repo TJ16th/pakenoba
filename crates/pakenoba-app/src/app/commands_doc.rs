@@ -549,6 +549,43 @@ impl App {
                 self.set_series_info(info)?;
                 self.dispatch_doc("series.get", &json!({}))
             }
+            "export.ai_layout" | "export.ai_view" => {
+                let dir = self.checked_path(args, true)?;
+                let design = args.get("design").and_then(Value::as_str).unwrap_or_default().to_owned();
+                let out = if name == "export.ai_layout" {
+                    let long = match args.get("long").and_then(Value::as_u64) {
+                        None => 1536,
+                        Some(n @ (1024 | 1536 | 2048 | 4096)) => n as usize,
+                        Some(_) => return Err(t!("\"long\" is 1024, 1536, 2048 or 4096").to_owned()),
+                    };
+                    self.export_ai_layout(&dir, long, &design)?
+                } else {
+                    let size = match args.get("size").and_then(Value::as_str).unwrap_or("1024x768") {
+                        "1024x768" => [1024, 768],
+                        "1536x1152" => [1536, 1152],
+                        "2048x1536" => [2048, 1536],
+                        "1024x1024" => [1024, 1024],
+                        other => return Err(t!("\"size\" is 1024x768, 1536x1152, 2048x1536 or 1024x1024, not \"{other}\"")),
+                    };
+                    self.export_ai_view(&dir, size, &design)?
+                };
+                Ok(json!({ "folder": dir.display().to_string(), "files": out.files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(), "size": out.size, "faces": out.faces, "prompt": out.prompt }))
+            }
+            "ai.apply_layout" => {
+                let image = self.checked_path(args, false)?;
+                let layout = match args.get("layout").and_then(Value::as_str) {
+                    Some(p) => Some(self.checked_path(&json!({ "path": p }), false)?),
+                    None => None,
+                };
+                let faces = self.apply_ai_layout(&image, layout.as_deref())?;
+                Ok(json!({ "faces": faces }))
+            }
+            "ai.apply_view" => {
+                let image = self.checked_path(args, false)?;
+                let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
+                let (faces, overlap) = self.apply_ai_view(&image, force)?;
+                Ok(json!({ "faces": faces, "overlap": overlap.map(|o| (o * 1000.0).round() / 1000.0) }))
+            }
             "info.get" => {
                 let mut fields = super::info::info_json(&self.effective_info());
                 if let Some(list) = fields.as_array_mut() {

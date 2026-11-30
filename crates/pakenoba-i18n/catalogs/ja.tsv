@@ -1770,3 +1770,17 @@ blend	Color	カラー
 	Saved the series information	シリーズの表示データを保存しました
 	These values are used by every package in the series, unless a package sets its own.	この値は、シリーズのすべてのパッケージで使われます（パッケージで値を変えていなければ）。
 	Writes the series file now. Every package in the series uses the new values	シリーズのファイルにすぐ書きます。シリーズのすべてのパッケージが、新しい値を使います
+	Choose a folder for the flat layout	平らな並べ絵を保存するフォルダを選ぶ
+	Could not make the folder {}: {e}	フォルダ {} を作れませんでした: {e}
+	No layout.json was found beside the image. Save the flat layout first, and keep layout.json in the same folder as the generated image.	絵の隣に layout.json が見つかりません。先に平らな並べ絵を保存し、生成した絵と同じフォルダに layout.json を置いてください。
+	Put a generated flat layout on the faces…	生成した並べ絵を面へ貼る…
+	Put a generated image on the faces	生成した絵を面へ貼る
+	Save a flat layout (GPT Image, Nano Banana)…	平らな並べ絵を保存（GPT Image、Nano Banana）…
+	Saved the flat layout ({} x {}) and a prompt draft in {}.	平らな並べ絵（{} x {}）と指示文の下書きを {} に保存しました。
+	The box in the generated image is out of place ({:.0}% overlap with the mask; {:.0}% or more is needed). Generate again keeping the box exactly where it is, or use the flat layout. To put it on anyway, pass force.	生成した絵の箱がずれています（マスクとの重なり {:.0}%、{:.0}% 以上が必要）。箱の位置を変えないように作り直すか、平らな並べ絵を使ってください。それでも貼るなら force を付けてください。
+	The image is {iw} x {ih}, but the layout was {} x {}. Use an image with the same width-to-height ratio.	絵は {iw} x {ih} ですが、並べ絵は {} x {} でした。縦横の比が同じ絵を使ってください。
+	The layout does not match the current box (the shape or the dimensions have changed since it was saved).	並べ絵が、いまの箱と合いません（保存したあとに、型か寸法が変わっています）。
+	The outside faces side by side, upright as assembled. Image-editing models keep this layout well, so the result goes back onto the faces reliably	外側の面を、組み立てたときの向きで並べた下絵。画像を編集するモデルはこの並びをよく守るので、描いた絵を確実に面へ戻せます
+	This is not a layout.json written by PAKENOBA	パケノバが書いた layout.json ではありません
+	"long" is 1024, 1536, 2048 or 4096	"long" は 1024、1536、2048、4096 のどれかです
+	"size" is 1024x768, 1536x1152, 2048x1536 or 1024x1024, not "{other}"	"size" は 1024x768、1536x1152、2048x1536、1024x1024 のどれかです（"{other}" ではなく）

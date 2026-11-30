@@ -17,6 +17,7 @@ pub(super) fn command_label(name: &str) -> String {
         "layer.select" => t!("Selected layers"),
         "layer.rename" => t!("Renamed a layer"),
         "variant.select" => t!("Showed another variant"),
+        "ai.apply_layout" | "ai.apply_view" => t!("Put a generated image on the faces"),
         "series.create" => t!("Made a series"),
         "series.join" => t!("Joined a series"),
         "series.leave" => t!("Left the series"),

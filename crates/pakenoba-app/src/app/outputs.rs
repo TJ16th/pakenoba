@@ -1000,6 +1000,14 @@ impl App {
                 if ui.add(egui::Button::new(t!("Put a generated image on the faces…")).min_size(egui::vec2(0.0, 26.0))).clicked() {
                     self.import_view_image();
                 }
+                ui.add_space(8.0);
+                if ui.add(egui::Button::new(t!("Save a flat layout (GPT Image, Nano Banana)…")).min_size(egui::vec2(0.0, 26.0))).on_hover_text(t!("The outside faces side by side, upright as assembled. Image-editing models keep this layout well, so the result goes back onto the faces reliably")).clicked() {
+                    self.export_layout_ui();
+                }
+                ui.add_space(4.0);
+                if ui.add(egui::Button::new(t!("Put a generated flat layout on the faces…")).min_size(egui::vec2(0.0, 26.0))).clicked() {
+                    self.import_layout_ui();
+                }
             }
             MODEL_OUTPUT => {
                 if primary(ui, t!("Save as GLB…")).on_hover_text(t!("One file with the shape and artwork. Opens in Blender, browser viewers and many 3D apps")).clicked() {

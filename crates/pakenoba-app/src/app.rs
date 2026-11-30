@@ -24,6 +24,7 @@ mod select;
 mod sharp;
 mod variants;
 mod info;
+mod aigen;
 mod series;
 mod compare;
 pub(crate) mod settings;
@@ -690,6 +691,8 @@ struct App {
     export_job: Option<export::ExportJob>,
     /// 最後に書き出した、生成AI用の画像のフォルダとカメラ。
     last_view: Option<(PathBuf, viewgen::ViewSpec)>,
+    /// 最後に書き出した、平らな並べ絵（AI 用）。
+    last_layout: Option<(PathBuf, aigen::LayoutSpec)>,
     /// 見本パックを取ってきている途中（終わると、中身か失敗の知らせが届く）。
     pack_job: Option<std::sync::mpsc::Receiver<Result<Vec<u8>, String>>>,
     /// 外のアプリで開いている素材と、最後に見た時刻。
@@ -894,6 +897,7 @@ impl App {
             motion_name: String::new(),
             export_job: None,
             last_view: None,
+            last_layout: None,
             pack_job: None,
             fonts: Default::default(),
             text_style: typing::default_style(),
