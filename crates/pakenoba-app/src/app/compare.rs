@@ -285,11 +285,12 @@ impl App {
         let w = pw - m - x;
         let mut y = top + 3.0;
         y += page.text(fonts, t!("Product information"), 4.2, [x, y], w, TextAlign::Left, INK) + 2.0;
-        if view.info.fields.is_empty() {
+        if self.inherited(&view.info).fields.is_empty() {
             y += page.text(fonts, t!("(none)"), 3.0, [x, y], w, TextAlign::Left, MUTED) + 2.0;
         }
         let label_w = w * 0.34;
-        for field in &view.info.fields {
+        let info = self.inherited(&view.info);
+        for field in &info.fields {
             if y > bottom - 20.0 {
                 y += page.text(fonts, "…", 3.0, [x, y], w, TextAlign::Left, MUTED);
                 break;

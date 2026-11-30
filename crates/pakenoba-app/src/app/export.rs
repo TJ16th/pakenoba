@@ -162,7 +162,8 @@ impl App {
             // 表示枠も、書き出しの細かさで組み直す（組み方は mm で決まるので、画面と同じになる）。
             if let Picture::Info(art) = &self.decals[index].picture {
                 let (slot, size) = (art.slot.clone(), self.decals[index].decal.size);
-                let rows: Vec<_> = slot.pick(&self.info).into_iter().cloned().collect();
+                let info = self.effective_info();
+                let rows: Vec<_> = slot.pick(&info).into_iter().cloned().collect();
                 let refs: Vec<_> = rows.iter().collect();
                 let assets = &self.assets;
                 let sharp = crate::infoblock::render(&mut self.fonts, &slot, &refs, &mut |name, long| super::info::mark_art(assets, name, long), size, ppm, crate::text::EXPORT_MAX_PIXELS);

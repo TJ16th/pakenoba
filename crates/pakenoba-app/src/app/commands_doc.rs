@@ -284,7 +284,7 @@ impl App {
                 if !self.pristine() && !self.open_tab() {
                     return Err(t!("Could not open a new tab").to_owned());
                 }
-                self.apply_project(pakenoba_core::project::Project { shape: super::Dims::for_shape(0, 0.5).shape(), material: Default::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None, info: Default::default() });
+                self.apply_project(pakenoba_core::project::Project { shape: super::Dims::for_shape(0, 0.5).shape(), material: Default::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None, info: Default::default(), series: None });
                 self.file.path = None;
                 self.mark_saved();
                 Ok(Value::Null)
@@ -502,7 +502,68 @@ impl App {
                 std::fs::write(&path, bytes).map_err(|e| t!("Could not save: {e}"))?;
                 Ok(json!({ "path": path.display().to_string(), "width": w, "height": h, "variants": self.variants.list.len() }))
             }
-            "info.get" => Ok(json!({ "variant": self.variants.active, "fields": super::info::info_json(&self.info) })),
+            "series.get" => Ok(match &self.series {
+                None => Value::Null,
+                Some(state) => {
+                    let members: Vec<Value> = match (&state.series, &state.file) {
+                        (Some(series), Some(file)) => (0..series.members.len()).filter_map(|i| series.member_file(file, i)).map(|p| json!({ "path": p.display().to_string(), "found": p.exists() })).collect(),
+                        _ => Vec::new(),
+                    };
+                    json!({ "name": state.link.name, "file": state.file.as_ref().map(|f| f.display().to_string()), "path_from_package": state.link.path, "found": state.file.is_some() && state.problem.is_none(), "problem": state.problem, "copy_updated": state.link.updated, "packages": members, "fields": super::info::info_json(&state.link.info) })
+                }
+            }),
+            "series.create" => {
+                let path = self.checked_path(args, true)?;
+                let path = if path.extension().is_some_and(|e| e == pakenoba_core::series::SERIES_EXTENSION) { path } else { path.with_extension(pakenoba_core::series::SERIES_EXTENSION) };
+                let name = args.get("name").and_then(Value::as_str).unwrap_or_default().to_owned();
+                let keys: Vec<String> = args.get("move").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default();
+                self.create_series(&path, &name, &keys)?;
+                self.dispatch_doc("series.get", &json!({}))
+            }
+            "series.join" => {
+                let path = self.checked_path(args, false)?;
+                self.join_series(&path)?;
+                self.dispatch_doc("series.get", &json!({}))
+            }
+            "series.leave" => {
+                self.leave_series(true)?;
+                Ok(Value::Null)
+            }
+            "series.info.set" => {
+                let values = args.get("values").and_then(Value::as_object).ok_or_else(|| t!("\"values\" is an object of field keys and values").to_owned())?;
+                let add = args.get("add").and_then(Value::as_bool).unwrap_or(false);
+                let mut info = self.series_info().cloned().ok_or_else(|| t!("This project is not in a series").to_owned())?;
+                for (key, value) in values {
+                    let value = match value {
+                        Value::String(s) => s.clone(),
+                        Value::Number(n) => n.to_string(),
+                        Value::Null => String::new(),
+                        _ => return Err(t!("The value of \"{key}\" is text")),
+                    };
+                    match info.field_mut(key) {
+                        Some(f) => f.value = value,
+                        None if add && pakenoba_core::info::valid_key(key) => info.fields.push(pakenoba_core::info::InfoField { key: key.clone(), label: key.clone(), value, kind: pakenoba_core::info::FieldKind::Text }),
+                        None => return Err(t!("There is no field \"{key}\" (see info.get)")),
+                    }
+                }
+                self.set_series_info(info)?;
+                self.dispatch_doc("series.get", &json!({}))
+            }
+            "info.get" => {
+                let mut fields = super::info::info_json(&self.effective_info());
+                if let Some(list) = fields.as_array_mut() {
+                    for f in list {
+                        let key = f["key"].as_str().unwrap_or_default().to_owned();
+                        let origin = match pakenoba_core::series::origin(self.series_info(), &self.info, &key) {
+                            pakenoba_core::series::Origin::Series => "series",
+                            pakenoba_core::series::Origin::Overridden => "overrides_series",
+                            pakenoba_core::series::Origin::Project => "project",
+                        };
+                        f["from"] = json!(origin);
+                    }
+                }
+                Ok(json!({ "variant": self.variants.active, "series": self.series.as_ref().map(|s| s.link.name.clone()), "fields": fields }))
+            }
             "info.set" => {
                 let values = args.get("values").and_then(Value::as_object).ok_or_else(|| t!("\"values\" is an object of field keys and values").to_owned())?;
                 let add = args.get("add").and_then(Value::as_bool).unwrap_or(false);
@@ -514,13 +575,20 @@ impl App {
                         Value::Null => String::new(),
                         _ => return Err(t!("The value of \"{key}\" is text")),
                     };
-                    if self.info.field(key).is_none() && !(add && pakenoba_core::info::valid_key(key)) {
+                    if self.effective_info().field(key).is_none() && !(add && pakenoba_core::info::valid_key(key)) {
                         return Err(t!("There is no field \"{key}\" (see info.get)"));
                     }
                     pairs.push((key.clone(), value));
                 }
                 self.checkpoint();
                 for (key, value) in pairs {
+                    // シリーズから受け継いだ項目は、この案件で上書きする。
+                    if self.info.field(&key).is_none()
+                        && let Some(inherited) = self.series_info().and_then(|s| s.field(&key)).cloned()
+                    {
+                        self.override_series_field(&inherited, value);
+                        continue;
+                    }
                     if self.info.field(&key).is_none() {
                         let field = pakenoba_core::info::InfoField { key: key.clone(), label: key.clone(), value: String::new(), kind: pakenoba_core::info::FieldKind::Text };
                         if let Some(common) = &mut self.variants.common_info {

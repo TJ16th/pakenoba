@@ -33,6 +33,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::info::{FieldKind, InfoData, InfoField, InfoSlot, InfoValue, INFO_SIZE};
+use crate::series::SeriesLink;
 use crate::material::{Coat, DEFAULT_EMBOSS_EDGE, DEFAULT_EMBOSS_HEIGHT, DEFAULT_WAVE, EMBOSS_EDGE, EMBOSS_HEIGHT, Finish, FinishKind, Foil, Material, Paper};
 use crate::surface::Decal;
 use crate::template::{PillowSize, P2, Template, TuckFlaps};
@@ -842,6 +843,8 @@ pub struct Project {
     pub variant: Option<u32>,
     /// 表示データ（製品の情報。共通の値）。
     pub info: InfoData,
+    /// 入っているシリーズ（入っていなければ None）。
+    pub series: Option<crate::series::SeriesLink>,
 }
 
 /// バリエーション 1 つ。共通の柄に、レイヤーごとの上書きを重ねる。
@@ -1006,11 +1009,52 @@ struct Manifest {
     /// 表示データの項目。
     #[serde(rename = "info", default, skip_serializing_if = "Vec::is_empty")]
     info: Vec<InfoFieldEntry>,
+    /// 入っているシリーズ（と、シリーズの表示データの写し）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    series: Option<SeriesEntry>,
+}
+
+/// 入っているシリーズ（ファイルでの形）。
+#[derive(Serialize, Deserialize)]
+struct SeriesEntry {
+    path: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    updated: String,
+    #[serde(rename = "info", default, skip_serializing_if = "Vec::is_empty")]
+    info: Vec<InfoFieldEntry>,
+}
+
+/// 表示データを、ファイルの形にする。
+pub(crate) fn info_entries(data: &InfoData) -> Vec<InfoFieldEntry> {
+    data.fields.iter().map(|f| InfoFieldEntry { key: f.key.clone(), label: f.label.clone(), value: f.value.clone(), kind: if f.kind == FieldKind::Text { String::new() } else { f.kind.name().to_owned() } }).collect()
+}
+
+/// 表示データを、ファイルの形から読む。名前が使えない項目と、名前が重なった項目は外して知らせる。知らない種類は文字にする。
+pub(crate) fn read_info(entries: &[InfoFieldEntry], problems: &mut Vec<String>) -> InfoData {
+    let mut info = InfoData::default();
+    for entry in entries {
+        if !crate::info::valid_key(&entry.key) || info.field(&entry.key).is_some() {
+            problems.push(t!("Info field \"{}\" has a name that cannot be used, so it was removed", entry.key));
+            continue;
+        }
+        let kind = if entry.kind.is_empty() {
+            FieldKind::Text
+        } else {
+            FieldKind::from_name(&entry.kind).unwrap_or_else(|| {
+                problems.push(t!("Info field \"{}\" is a kind this version does not know (\"{}\"), so it was made text", entry.key, entry.kind));
+                FieldKind::Text
+            })
+        };
+        info.fields.push(InfoField { key: entry.key.clone(), label: entry.label.clone(), value: entry.value.clone(), kind });
+    }
+    info
 }
 
 /// 表示データの項目 1 つ（ファイルでの形）。
 #[derive(Serialize, Deserialize)]
-struct InfoFieldEntry {
+pub(crate) struct InfoFieldEntry {
     key: String,
     #[serde(default)]
     label: String,
@@ -1823,7 +1867,8 @@ impl Project {
                 })
                 .collect(),
             active_variant: self.variant.unwrap_or(0),
-            info: self.info.fields.iter().map(|f| InfoFieldEntry { key: f.key.clone(), label: f.label.clone(), value: f.value.clone(), kind: if f.kind == FieldKind::Text { String::new() } else { f.kind.name().to_owned() } }).collect(),
+            info: info_entries(&self.info),
+            series: self.series.as_ref().map(|link| SeriesEntry { path: link.path.clone(), name: link.name.clone(), updated: link.updated.clone(), info: info_entries(&link.info) }),
         }
     }
 
@@ -2414,22 +2459,8 @@ fn from_v1<R: Read + Seek>(table: toml::Table, zip: &mut ZipArchive<R>) -> Resul
     }
 
     // 表示データ。名前が使えない項目と、名前が重なった項目は外して知らせる。知らない種類は文字にする。
-    let mut info = InfoData::default();
-    for entry in &manifest.info {
-        if !crate::info::valid_key(&entry.key) || info.field(&entry.key).is_some() {
-            problems.push(t!("Info field \"{}\" has a name that cannot be used, so it was removed", entry.key));
-            continue;
-        }
-        let kind = if entry.kind.is_empty() {
-            FieldKind::Text
-        } else {
-            FieldKind::from_name(&entry.kind).unwrap_or_else(|| {
-                problems.push(t!("Info field \"{}\" is a kind this version does not know (\"{}\"), so it was made text", entry.key, entry.kind));
-                FieldKind::Text
-            })
-        };
-        info.fields.push(InfoField { key: entry.key.clone(), label: entry.label.clone(), value: entry.value.clone(), kind });
-    }
+    let info = read_info(&manifest.info, &mut problems);
+    let series = manifest.series.as_ref().map(|entry| SeriesLink { path: entry.path.clone(), name: entry.name.clone(), updated: entry.updated.clone(), info: read_info(&entry.info, &mut problems) });
 
     // バリエーション。なくなったレイヤーへの上書きは捨てる。印が重なったものは、あとのほうを捨てる。
     let mut variants: Vec<Variant> = Vec::new();
@@ -2458,7 +2489,7 @@ fn from_v1<R: Read + Seek>(table: toml::Table, zip: &mut ZipArchive<R>) -> Resul
         variants.push(Variant { id: entry.id, name: entry.name.clone(), layers, info: values });
     }
     let variant = (manifest.active_variant != 0 && variants.iter().any(|v| v.id == manifest.active_variant)).then_some(manifest.active_variant);
-    Ok(Opened { project: Project { shape, material, finishes, assets, decals, base, back_base, log: Vec::new(), versions: Vec::new(), variants, variant, info }, problems })
+    Ok(Opened { project: Project { shape, material, finishes, assets, decals, base, back_base, log: Vec::new(), versions: Vec::new(), variants, variant, info, series }, problems })
 }
 
 /// グループの入れ子とクリッピングマスクの決まりに合うように、印を直す（読むとき、並べ替えたあと）。
@@ -2699,7 +2730,7 @@ mod tests {
             LogEntry { time: "2026-11-24T12:00:00+09:00".to_owned(), actor: "person".to_owned(), command: "layer.blend.set".to_owned(), args: serde_json::json!({ "ids": [1, 2], "blend": "multiply" }) },
             LogEntry { time: "2026-11-24T12:01:00+09:00".to_owned(), actor: "agent:claude".to_owned(), command: "layer.visible".to_owned(), args: serde_json::Value::Null },
         ];
-        Project { shape, material: Material { paper: Paper::Kraft, coat: Coat::GlossPp }, finishes: vec![Finish { id: 900, name: Some("箔".to_owned()), hidden: true, wave: 0, ..Finish::foil(Foil::Hologram, 1) }, Finish { id: 901, height: 0.8, edge: 1.5, ..Finish::emboss(1, true) }, Finish { id: 902, ..Finish::spot_uv(1, true) }, Finish { id: 903, ..Finish::white(1) }], assets, decals, base, back_base, log, versions: Vec::new(), variants: sample_variants(), variant: Some(2), info: sample_info() }
+        Project { shape, material: Material { paper: Paper::Kraft, coat: Coat::GlossPp }, finishes: vec![Finish { id: 900, name: Some("箔".to_owned()), hidden: true, wave: 0, ..Finish::foil(Foil::Hologram, 1) }, Finish { id: 901, height: 0.8, edge: 1.5, ..Finish::emboss(1, true) }, Finish { id: 902, ..Finish::spot_uv(1, true) }, Finish { id: 903, ..Finish::white(1) }], assets, decals, base, back_base, log, versions: Vec::new(), variants: sample_variants(), variant: Some(2), info: sample_info(), series: Some(SeriesLink { path: "../シリーズ/スピーカー.pknbs".to_owned(), name: "スピーカー".to_owned(), updated: "2026-11-28T14:00:00+09:00".to_owned(), info: sample_info() }) }
     }
 
     fn bytes_of(project: &Project) -> Vec<u8> {
@@ -2810,7 +2841,7 @@ mod tests {
 
     #[test]
     fn 柄も素材もない案件を_保存して開ける() {
-        let project = Project { shape: shape(Kind::TuckBox), material: Material::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None, info: InfoData::default() };
+        let project = Project { shape: shape(Kind::TuckBox), material: Material::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None, info: InfoData::default(), series: None };
         let opened = reopen(&project);
         assert!(opened.problems.is_empty());
         assert_eq!(opened.project, project);
@@ -3169,7 +3200,7 @@ mod tests {
         big.save(&path).unwrap();
         assert_eq!(Project::open(&path).unwrap().project, big);
         // 小さい案件で上書きしても、前の中身が後ろに残らない。
-        let small = Project { shape: shape(Kind::TuckBox), material: Material::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None, info: InfoData::default() };
+        let small = Project { shape: shape(Kind::TuckBox), material: Material::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None, info: InfoData::default(), series: None };
         small.save(&path).unwrap();
         assert_eq!(Project::open(&path).unwrap().project, small);
         assert_eq!(fs::read(&path).unwrap(), bytes_of(&small));
@@ -3245,6 +3276,7 @@ mod tests {
             variants: Vec::new(),
             variant: None,
             info: InfoData::default(),
+            series: None,
         }
     }
 

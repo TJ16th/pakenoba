@@ -89,11 +89,13 @@ pub(super) struct FileState {
     /// 画面を撮って確かめるとき用。ファイルを選ぶダイアログを出さずに、この場所を答えにする。
     answer_open: Option<PathBuf>,
     answer_save: Option<PathBuf>,
+    /// シリーズのファイルを選ぶダイアログの答え（画面を撮って確かめるとき用）。
+    pub(super) answer_series: Option<PathBuf>,
 }
 
 impl FileState {
     pub fn new(answer_open: Option<PathBuf>, answer_save: Option<PathBuf>) -> FileState {
-        FileState { path: None, saved: 0, saving: None, pending: None, notice: None, action: None, recent: None, allow_close: false, title: String::new(), suggest: pakenoba_i18n::tr(UNTITLED).to_owned(), answer_open, answer_save }
+        FileState { path: None, saved: 0, saving: None, pending: None, notice: None, action: None, recent: None, allow_close: false, title: String::new(), suggest: pakenoba_i18n::tr(UNTITLED).to_owned(), answer_open, answer_save, answer_series: None }
     }
 }
 
@@ -180,7 +182,7 @@ impl App {
                 Ok(Placement { decal: placed.decal, back: placed.back, source, layer: placed.layer.clone() })
             })
             .collect::<Result<Vec<_>, String>>()?;
-        Ok(Project { shape: self.dims.shape(), material: self.material, finishes: self.finishes.clone(), assets, decals, base: self.bases[0].as_ref().map(|b| b.file.clone()), back_base: self.bases[1].as_ref().map(|b| b.file.clone()), log: self.log.clone(), versions: self.versions.clone(), variants, variant: self.variants.active, info })
+        Ok(Project { shape: self.dims.shape(), material: self.material, finishes: self.finishes.clone(), assets, decals, base: self.bases[0].as_ref().map(|b| b.file.clone()), back_base: self.bases[1].as_ref().map(|b| b.file.clone()), log: self.log.clone(), versions: self.versions.clone(), variants, variant: self.variants.active, info, series: self.series.as_ref().map(|s| s.link.clone()) })
     }
 
     /// 状態の印。案件のファイルに入るもの（型、寸法、柄、素材、展開図の絵）から作る。
@@ -363,6 +365,8 @@ impl App {
             })
             .collect();
         self.info = project.info;
+        self.series = project.series.map(super::series::SeriesState::from_link);
+        self.series_move.clear();
         self.variants_from_file(list, project.variant);
         self.refresh_info();
         self.ensure_finish_ids();
@@ -404,6 +408,8 @@ impl App {
         if problems.is_empty() {
             self.file.path = Some(path.to_owned());
             self.file.suggest = name.clone();
+            // シリーズのファイルを読み、写しを新しくする（写しが変わっても、保存していない変更にはしない）。
+            self.poll_series(true);
             self.mark_saved();
             self.remember_recent(path);
             self.say(t!("Opened {name}"));
@@ -581,7 +587,7 @@ impl App {
     /// 起動したときと同じ、まっさらな案件にする（差し込み箱、柄も素材もなし）。型を選ぶところから始める。
     pub(super) fn new_now(&mut self) {
         let shape = Dims::for_shape(0, self.dims.t).shape();
-        self.apply_project(Project { shape, material: Default::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None, info: Default::default() });
+        self.apply_project(Project { shape, material: Default::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None, info: Default::default(), series: None });
         self.file.path = None;
         // タブで並ぶので、2 つ目からは番号を付ける（「名前なし 2」）。
         let n = self.tabs.next_untitled();

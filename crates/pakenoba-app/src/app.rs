@@ -24,6 +24,7 @@ mod select;
 mod sharp;
 mod variants;
 mod info;
+mod series;
 mod compare;
 pub(crate) mod settings;
 mod typing;
@@ -506,6 +507,7 @@ struct Snapshot {
     variants: variants::Variants,
     /// 表示データ。
     info: pakenoba_core::info::InfoData,
+    series: Option<series::SeriesState>,
 }
 
 struct App {
@@ -734,8 +736,14 @@ struct App {
     sharp: sharp::SharpState,
     /// バリエーション（日本向け、EU 向け など）。
     variants: variants::Variants,
-    /// 表示データ（製品の情報。いま選んでいるバリエーションの値を当てたもの）。
+    /// 表示データ（製品の情報。いま選んでいるバリエーションの値を当てたもの）。案件の段の値だけで、シリーズの値は `series` に。
     info: pakenoba_core::info::InfoData,
+    /// 入っているシリーズ。
+    series: Option<series::SeriesState>,
+    /// 新しいシリーズへ移す項目（シリーズを作る前に選ぶ）。
+    series_move: Vec<String>,
+    /// 直している途中の、シリーズの表示データ（「シリーズに保存」で書く）。
+    series_edit: Option<pakenoba_core::info::InfoData>,
     /// いまの裏の画像に、柄が描いてあるか。
     back_has_decals: bool,
     fold: f32,
@@ -909,6 +917,9 @@ impl App {
             sharp: sharp::SharpState::default(),
             variants: variants::Variants::default(),
             info: Default::default(),
+            series: None,
+            series_move: Vec::new(),
+            series_edit: None,
             back_has_decals: false,
             fold: initial.fold.clamp(0.0, 1.0),
             animate_to: None,
@@ -987,7 +998,7 @@ impl App {
 
     /// いまの、柄の状態。
     fn snapshot(&self) -> Snapshot {
-        Snapshot { decals: self.decals.clone(), finishes: self.finishes.clone(), selected: self.selected, extra: self.extra.clone(), dims: self.dims, library: self.library(), bases: self.bases.clone(), variants: self.variants.clone(), info: self.info.clone() }
+        Snapshot { decals: self.decals.clone(), finishes: self.finishes.clone(), selected: self.selected, extra: self.extra.clone(), dims: self.dims, library: self.library(), bases: self.bases.clone(), variants: self.variants.clone(), info: self.info.clone(), series: self.series.clone() }
     }
 
     /// これから柄を変える。変える前の状態を、元に戻せるように覚える。
@@ -1021,6 +1032,11 @@ impl App {
         self.decals = state.decals;
         self.variants = state.variants;
         self.info = state.info;
+        // シリーズの表示データは、シリーズのファイルが正（元に戻しても、ファイルに書いた値は戻らない）。次に見に行ったときに読み直す。
+        self.series = state.series.map(|mut s| {
+            (s.seen, s.checked) = (None, None);
+            s
+        });
         self.finishes = state.finishes;
         self.finish_selected = self.finish_selected.filter(|&i| i < self.finishes.len());
         self.selected = state.selected.filter(|&i| i < self.decals.len());
@@ -1377,7 +1393,8 @@ impl App {
 
     /// 柄や絵が変わっていたら、箱に貼る画像と、展開図の表示の画像を作り直す。
     fn refresh_art(&mut self, ctx: &egui::Context, rs: Option<&egui_wgpu::RenderState>, shown: Shown) {
-        // 表示枠は、表示データか大きさが変わったら組み直す。
+        // シリーズのファイルが変わっていれば読み直し、表示枠は、表示データか大きさが変わったら組み直す。
+        self.poll_series(false);
         self.refresh_info();
         // 素材を運んでいる間は、放したら置かれる柄を、仮に足して描く。
         let with_preview: Vec<Placed>;

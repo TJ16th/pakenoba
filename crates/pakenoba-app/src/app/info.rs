@@ -90,10 +90,11 @@ pub(super) struct Imported {
 impl App {
     /// 表示枠を、表示データと大きさに合わせて組み直す（変わったものだけ）。元に戻す記録には入れない（ほかから決まる絵なので）。
     pub(super) fn refresh_info(&mut self) {
+        let info = self.effective_info();
         for index in 0..self.decals.len() {
             let Picture::Info(art) = &self.decals[index].picture else { continue };
             let size = self.decals[index].decal.size;
-            let rows = art.slot.pick(&self.info);
+            let rows = art.slot.pick(&info);
             if art.current(&art.slot, &rows, size) {
                 continue;
             }
@@ -229,18 +230,19 @@ impl App {
             ui.label(t!("Fields in this block"));
             let mut all = slot.fields.is_empty();
             if ui.checkbox(&mut all, t!("All fields, in order")).changed() {
-                slot.fields = if all { Vec::new() } else { self.info.fields.iter().map(|f| f.key.clone()).collect() };
+                slot.fields = if all { Vec::new() } else { self.effective_info().fields.iter().map(|f| f.key.clone()).collect() };
                 changed = true;
             }
             if !all {
-                for field in &self.info.fields {
+                let all_fields = self.effective_info();
+                for field in &all_fields.fields {
                     let mut on = slot.fields.contains(&field.key);
                     let name = if field.label.trim().is_empty() { field.key.clone() } else { field.label.clone() };
                     if ui.checkbox(&mut on, name).changed() {
                         if on {
                             // 表示データの並びの順に入れる。
                             slot.fields.push(field.key.clone());
-                            let order: Vec<&str> = self.info.fields.iter().map(|f| f.key.as_str()).collect();
+                            let order: Vec<&str> = all_fields.fields.iter().map(|f| f.key.as_str()).collect();
                             slot.fields.sort_by_key(|k| order.iter().position(|o| o == k).unwrap_or(usize::MAX));
                         } else {
                             slot.fields.retain(|k| k != &field.key);
@@ -319,16 +321,55 @@ impl App {
                 }
             });
             ui.separator();
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.info_rows(ui));
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                self.series_section(ui);
+                ui.separator();
+                self.series_rows(ui);
+                self.info_rows(ui);
+            });
         });
     }
 
+    /// シリーズから受け継いだ項目（案件で上書きしていないもの）。値を変えると、案件で上書きする。
+    fn series_rows(&mut self, ui: &mut egui::Ui) {
+        let Some(series) = self.series_info().cloned() else { return };
+        let inherited: Vec<InfoField> = series.fields.iter().filter(|f| self.info.field(&f.key).is_none()).cloned().collect();
+        for field in &inherited {
+            let earlier = self.snapshot();
+            let mut value = field.value.clone();
+            let mut changed = false;
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(4, 4)).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(if field.label.trim().is_empty() { &field.key } else { &field.label });
+                    ui.weak(kind_label(field.kind));
+                    ui.label(egui::RichText::new(t!("Series")).small().color(super::TEAL)).on_hover_text(t!("Inherited from the series. Changing the value here overrides it for this package"));
+                });
+                if field.kind == FieldKind::Marks {
+                    ui.weak(field.value.replace('\n', ", "));
+                } else {
+                    changed |= ui.add(egui::TextEdit::multiline(&mut value).desired_rows(1).desired_width(f32::INFINITY)).changed();
+                }
+                ui.weak(&field.key);
+            });
+            ui.separator();
+            if changed {
+                self.override_series_field(field, value);
+                self.info_edited(earlier);
+            }
+        }
+    }
+
     fn info_rows(&mut self, ui: &mut egui::Ui) {
-        if self.info.fields.is_empty() {
+        if self.info.fields.is_empty() && self.series_info().is_none_or(|s| s.fields.is_empty()) {
             ui.weak(t!("No fields yet. Add fields from a template, or add them one by one."));
             return;
         }
         let common = self.variants.common_info.clone();
+        let series_info = self.series_info().cloned();
+        let own = self.info.clone();
+        let series_movable = self.series.as_ref().is_some_and(|s| s.file.is_some());
+        let mut to_series: Option<String> = None;
+        let mut to_move: Option<String> = None;
         let mut action: Option<(usize, i8)> = None;
         let n = self.info.fields.len();
         for i in 0..n {
@@ -399,6 +440,18 @@ impl App {
                     if varied && ui.small_button(t!("Back to the shared value")).clicked() {
                         reset = true;
                     }
+                    match pakenoba_core::series::origin(series_info.as_ref(), &own, &field.key) {
+                        pakenoba_core::series::Origin::Overridden => {
+                            ui.label(egui::RichText::new(t!("Overrides the series")).small().color(super::TEAL));
+                            if ui.small_button(t!("Back to the series value")).clicked() {
+                                to_series = Some(field.key.clone());
+                            }
+                        }
+                        pakenoba_core::series::Origin::Project if series_movable && ui.small_button(t!("Move to the series")).on_hover_text(t!("Every package in the series will use this value")).clicked() => {
+                            to_move = Some(field.key.clone());
+                        }
+                        _ => {}
+                    }
                 });
             });
             ui.separator();
@@ -410,6 +463,12 @@ impl App {
                 self.info.fields[i] = field;
                 self.info_edited(earlier);
             }
+        }
+        if let Some(key) = to_series {
+            self.back_to_series(&key);
+        }
+        if let Some(key) = to_move {
+            self.move_to_series(&key);
         }
         if let Some((i, step)) = action {
             self.checkpoint();

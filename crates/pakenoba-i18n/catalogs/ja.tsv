@@ -1725,3 +1725,48 @@ blend	Color	カラー
 	Required on packaging and batteries sold in Japan; follow METI's design guide.	日本で売る容器包装と電池に必要。経産省の様式に従う。
 	Optional for devices under the Supplier's Declaration of Conformity (47 CFR 2.1074).	SDoC（供給者適合宣言）の機器に、任意で付けられる（47 CFR 2.1074）。
 	識別表示（プラ、紙）、小形二次電池	識別表示（プラ、紙）、小形二次電池
+	A series groups several packages (sizes, flavours, a product line) and shares information such as the company, contacts and common notes. Values set in the series are used by every package in it; a package can still set its own.	シリーズは、いくつものパッケージ（サイズ違い、味違い、製品のラインナップ）を束ね、事業者、問い合わせ先、共通の注意書きなどの情報を共有します。シリーズで決めた値は、入っているすべてのパッケージで使われます。パッケージごとに値を変えることもできます。
+	Back to the series value	シリーズの値に戻す
+	Changed the series information	シリーズの表示データを変更
+	Choose a series	シリーズを選ぶ
+	Copy of the series information from {}	{} のシリーズの表示データの写し
+	Could not save {}: {e}	{} を保存できませんでした: {e}
+	Every package in the series will use this value	シリーズのすべてのパッケージが、この値を使います
+	Find the series file…	シリーズのファイルを探す…
+	Inherited from the series. Changing the value here overrides it for this package	シリーズから受け継いだ値です。ここで変えると、このパッケージだけ上書きします
+	Join a series…	シリーズに入る…
+	Joined a series	シリーズに参加
+	Joined the series {}	シリーズ {} に入りました
+	Leave the series	シリーズから抜ける
+	Left the series	シリーズから抜けました
+	Made a series	シリーズを作成
+	Made the series {}	シリーズ {} を作りました
+	Makes a series file and puts this package in it. Fields marked below move to the series	シリーズのファイルを作り、このパッケージを入れます。下で印を付けた項目は、シリーズへ移します
+	Move to the new series (shared by every package):	新しいシリーズへ移す項目（すべてのパッケージで共有）:
+	Move to the series	シリーズへ移す
+	New series	新しいシリーズ
+	New series…	新しいシリーズ…
+	Not found: {}	見つかりません: {}
+	Open in a new tab	新しいタブで開く
+	Overrides the series	シリーズの値を上書き
+	PAKENOBA series	パケノバのシリーズ
+	Packages in this series ({})	このシリーズのパッケージ（{} 個）
+	Save the project first, so the series can point to it.	先に案件を保存してください（シリーズから、この案件を指せるように）。
+	Series	シリーズ
+	Series: none	シリーズ: なし
+	Series: {}	シリーズ: {}
+	Takes this package out of the series. The inherited values stay in the package as its own	このパッケージをシリーズから外します。受け継いでいた値は、このパッケージの値として残ります
+	The series file was not found ({}). The copy saved in this project is used.	シリーズのファイルが見つかりません（{}）。この案件に保存してある写しを使っています。
+	The series file was not found, so its information cannot be changed. Find the series file first.	シリーズのファイルが見つからないので、シリーズの表示データを変えられません。先にシリーズのファイルを探してください。
+	This is not a PAKENOBA series file	パケノバのシリーズのファイルではありません
+	This is not a series file PAKENOBA can read: {e}	パケノバが読めるシリーズのファイルではありません: {e}
+	This package	このパッケージ
+	This project is not in a series	この案件はシリーズに入っていません
+	This series file was made by a newer PAKENOBA (format {}). Update PAKENOBA to open it.	このシリーズのファイルは、新しいパケノバで作られています（形式 {}）。開くには、パケノバを新しくしてください。
+	series	シリーズ
+	Edit the series information	シリーズの表示データを直す
+	Remove this field from the series	この項目をシリーズから外す
+	Save to the series	シリーズに保存
+	Saved the series information	シリーズの表示データを保存しました
+	These values are used by every package in the series, unless a package sets its own.	この値は、シリーズのすべてのパッケージで使われます（パッケージで値を変えていなければ）。
+	Writes the series file now. Every package in the series uses the new values	シリーズのファイルにすぐ書きます。シリーズのすべてのパッケージが、新しい値を使います
