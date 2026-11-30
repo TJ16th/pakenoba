@@ -834,6 +834,10 @@ impl App {
 
     /// レイヤーの行の右クリックの項目。
     fn layer_menu(&mut self, ui: &mut egui::Ui, index: usize) {
+        if self.only_in_this_variant(index) && ui.button(t!("Show in every variant")).on_hover_text(t!("This layer shows only in this variant. Show it in every variant and in Shared")).clicked() {
+            self.show_in_every_variant(index);
+            ui.close();
+        }
         if self.varies_here(index) {
             if ui.button(t!("Back to the common design")).on_hover_text(t!("Show this layer as in the design shared by every variant")).clicked() {
                 self.reset_to_common(index);

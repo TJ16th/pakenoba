@@ -168,6 +168,11 @@ impl App {
                         }
                     }
                     ui.weak(t!("View"));
+                    // バリエーションを選んでいる間は、目立つ色で出す（足した柄が、このバリエーションにだけ入るので）。
+                    if let Some(name) = self.active_variant().map(|v| v.name.clone()) {
+                        ui.separator();
+                        ui.label(egui::RichText::new(t!("◆ Editing the variant {name}")).color(super::theme::WARN).strong()).on_hover_text(t!("Artwork you add now shows only in this variant. Showing, hiding and changing a layer also change only this variant. Moving, resizing and deleting change every variant"));
+                    }
                 });
             });
         });

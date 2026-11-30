@@ -1731,6 +1731,7 @@ impl eframe::App for App {
             self.agent_panel(ui);
         }
         self.key_window(ui.ctx());
+        self.adopt_new_layers();
         self.poll_imagegen(ui.ctx());
         if !self.home && !self.library.open {
             self.imagegen_window(ui.ctx());

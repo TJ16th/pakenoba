@@ -131,7 +131,64 @@ pub(super) fn split(common: &[Placed], working: &[Placed]) -> (Vec<Placed>, Vec<
     (shared, picks)
 }
 
+/// バリエーションを選んでいる間に足した柄を、共通に「隠した状態」で足した並び（グループは見えるまま）。
+/// こうすると、足した柄はそのバリエーションにだけ出て、ほかのバリエーションと共通では隠れる。2 つめは足した数。
+pub(super) fn with_new_layers(common: &[Placed], working: &[Placed]) -> (Vec<Placed>, usize) {
+    let mut out = common.to_vec();
+    let mut added = 0;
+    for placed in working {
+        if placed.layer.id == 0 || common.iter().any(|c| c.layer.id == placed.layer.id) {
+            continue;
+        }
+        let mut copy = placed.clone();
+        if !matches!(placed.picture, Picture::Group { .. }) {
+            copy.layer.hidden = true;
+            added += 1;
+        }
+        out.push(copy);
+    }
+    (out, added)
+}
+
 impl App {
+    /// バリエーションを選んでいる間に足した柄を、そのバリエーションだけのものにして知らせる（毎フレーム）。
+    pub(super) fn adopt_new_layers(&mut self) {
+        let (Some(common), Some(_)) = (&self.variants.common, self.variants.active) else { return };
+        if self.decals.iter().all(|d| d.layer.id != 0 && common.iter().any(|c| c.layer.id == d.layer.id)) {
+            return;
+        }
+        self.ensure_ids();
+        let Some(common) = &self.variants.common else { return };
+        let (common, added) = with_new_layers(common, &self.decals);
+        self.variants.common = Some(common);
+        if added > 0 {
+            let name = self.active_variant().map(|v| v.name.clone()).unwrap_or_default();
+            self.say(t!("Added to the variant {name} only. It is hidden in the other variants and in Shared (right-click the layer to show it in every variant)."));
+        }
+    }
+
+    /// そのレイヤーが、このバリエーションでだけ出ている（共通では隠れている）か。
+    pub(super) fn only_in_this_variant(&self, index: usize) -> bool {
+        let (Some(common), Some(placed)) = (&self.variants.common, self.decals.get(index)) else { return false };
+        !placed.layer.hidden && common.iter().any(|c| c.layer.id == placed.layer.id && c.layer.id != 0 && c.layer.hidden)
+    }
+
+    /// そのレイヤーを、すべてのバリエーションと共通に出す。元に戻せる。
+    pub(super) fn show_in_every_variant(&mut self, index: usize) {
+        let Some(id) = self.decals.get(index).map(|p| p.layer.id) else { return };
+        if !self.only_in_this_variant(index) {
+            return;
+        }
+        self.checkpoint();
+        if let Some(common) = &mut self.variants.common {
+            for c in common.iter_mut().filter(|c| c.layer.id == id) {
+                c.layer.hidden = false;
+            }
+        }
+        // ほかのバリエーションで、わざわざ隠していた上書きは残す（共通が見えるようになるだけ）。
+        self.say(t!("The layer now shows in every variant."));
+    }
+
     /// いま選んでいるバリエーション。
     pub(super) fn active_variant(&self) -> Option<&VariantInfo> {
         let id = self.variants.active?;
@@ -143,7 +200,8 @@ impl App {
     pub(super) fn variant_parts(&self) -> (Vec<Placed>, Vec<VariantInfo>, InfoData) {
         match (&self.variants.common, self.variants.active) {
             (Some(common), Some(active)) => {
-                let (shared, picks) = split(common, &self.decals);
+                let (common, _) = with_new_layers(common, &self.decals);
+                let (shared, picks) = split(&common, &self.decals);
                 let (shared_info, values) = match &self.variants.common_info {
                     Some(common_info) => split_info(common_info, &self.info),
                     None => (self.info.clone(), Vec::new()),
@@ -420,7 +478,7 @@ impl App {
             ui.add_space(4.0);
             ui.label(t!("A variant starts from what you see now."));
             ui.label(t!("While it is selected, showing or hiding a layer and changing its content (text, image) change this variant only. The layers panel marks such layers, and Back to shared undoes it."));
-            ui.label(t!("Moving or resizing a layer, adding one and deleting one change every variant."));
+            ui.label(t!("Artwork you add while a variant is selected shows only in that variant. Moving, resizing and deleting a layer change every variant."));
             ui.small(egui::RichText::new(t!("Switch between variants, and back to Shared, with the menu at the top. Export every variant at once from the PSD and print PDF outputs.")).color(super::theme::FAINT));
         });
         match picked.map(|i| buttons[i].role) {
@@ -473,6 +531,36 @@ mod tests {
         assert!(picks.is_empty());
         assert_eq!(shared.iter().map(|p| p.layer.id).collect::<Vec<_>>(), [2, 3]);
         assert!(shared[1].layer.hidden, "新しいレイヤーは、そのままの状態で共通に入る");
+    }
+
+    #[test]
+    fn バリエーションで足した柄は_そのバリエーションにだけ出る() {
+        let mut app = App::new(&super::super::Initial::default());
+        app.decals = vec![placed(1, false, 1)];
+        let a = app.add_variant(Some("A".into()));
+        let b = app.add_variant(Some("B".into()));
+        app.select_variant(Some(a));
+        // A を選んだまま柄を足す（印はまだない）。グループも 1 つ足す。
+        app.decals.push(placed(0, false, 2));
+        app.decals.push(Placed { picture: Picture::Group { open: true }, ..placed(0, false, 3) });
+        app.adopt_new_layers();
+        let new_id = app.decals[1].layer.id;
+        assert!(new_id > 1);
+        assert!(app.only_in_this_variant(1) && app.varies_here(1), "共通では隠れていて、印が付く");
+        assert!(app.message.as_ref().is_some_and(|(m, _)| m.contains('A')));
+        let visible = |app: &App| app.decals.iter().filter(|d| !d.layer.hidden).map(|d| d.layer.id).collect::<Vec<_>>();
+        assert!(visible(&app).contains(&new_id));
+        app.select_variant(Some(b));
+        assert!(!visible(&app).contains(&new_id), "ほかのバリエーションでは隠れる");
+        assert_eq!(visible(&app).len(), 2, "元の柄とグループは見える");
+        app.select_variant(None);
+        assert!(!visible(&app).contains(&new_id), "共通でも隠れる");
+        app.select_variant(Some(a));
+        assert!(visible(&app).contains(&new_id), "A に戻ると見える");
+        let index = app.decals.iter().position(|d| d.layer.id == new_id).unwrap();
+        app.show_in_every_variant(index);
+        app.select_variant(Some(b));
+        assert!(visible(&app).contains(&new_id), "すべてに出すと、B でも見える");
     }
 
     #[test]

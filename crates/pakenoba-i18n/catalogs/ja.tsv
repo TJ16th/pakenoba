@@ -1,7 +1,6 @@
 # 日本語（ja）の訳の表。1 行に「文脈<TAB>英語<TAB>訳」。形は VectorCraft の訳の表と同じ。
 # 文脈が空の行は、ふつうの画面の文字。{name} や {} は値の入る場所で、英語の文と同じ名前を使う（順番は変えてよい）。
 # \t はタブ、\n は改行、\\ は \ 。
-
 # pakenoba-app/src/app.rs
 	PAKENOBA	パケノバ
 	Could not read this as an image (PNG, JPEG, PSD and SVG are supported)	画像として読めませんでした（扱えるのは PNG、JPEG、PSD、SVG です）
@@ -719,7 +718,6 @@
 	Luminosity	輝度
 	Artwork {number} uses a blend mode this version does not know ("{key}"), so it was set to Normal	柄 {number} は、この版が知らない描画モード（「{key}」）を使っているので、通常にしました
 blend	Color	カラー
-
 # pakenoba-app/src/app/layers.rs ほか（レイヤーの調整、マスク、グループ）
 	A white mask that shows everything. Paint black with the brush to hide parts	すべてを見せる白いマスク。筆で黒を塗ると、そこが隠れます
 	Add a layer mask to the selected artwork	選んでいる柄に、レイヤーマスクを足します
@@ -878,7 +876,6 @@ blend	Color	カラー
 	Transform	変形
 	X	X
 	Y	Y
-
 # コマンドと操作の記録（pakenoba-app/src/app/commands.rs、oplog.rs）
 	"above" is a layer id	「above」はレイヤーの印です
 	"adjustment" is missing	「adjustment」がありません
@@ -1815,9 +1812,15 @@ blend	Color	カラー
 	{count} image(s) arrived. Pick one to put on the faces.	{count} 枚の絵が届きました。面に貼るものを選んでください。
 	Number of images	枚数
 	A variant starts from what you see now.	バリエーションは、いま見えている状態から始まります。
-	Moving or resizing a layer, adding one and deleting one change every variant.	レイヤーを動かす、大きさを変える、足す、消す、はすべてのバリエーションに入ります。
 	New variant	新しいバリエーション
 	Switch between variants, and back to Shared, with the menu at the top. Export every variant at once from the PSD and print PDF outputs.	切り替え（共通へ戻るのも）は上の帯のメニューから。型紙の PSD と入稿用 PDF では、すべてのバリエーションをまとめて書き出せます。
 	There is already a variant with this name.	同じ名前のバリエーションがもうあります。
 	While it is selected, showing or hiding a layer and changing its content (text, image) change this variant only. The layers panel marks such layers, and Back to shared undoes it.	選んでいる間に、レイヤーの表示・非表示や中身（文字、画像）を変えると、このバリエーションだけが変わります。そのレイヤーにはレイヤーの欄で印が付き、「共通に戻す」で元に戻せます。
 	e.g. Matcha, For the EU, 100 g	例: 抹茶、EU 向け、100 g
+	Added to the variant {name} only. It is hidden in the other variants and in Shared (right-click the layer to show it in every variant).	バリエーション「{name}」にだけ足しました。ほかのバリエーションと共通では隠れています（すべてに出すには、レイヤーを右クリック）。
+	Artwork you add now shows only in this variant. Showing, hiding and changing a layer also change only this variant. Moving, resizing and deleting change every variant	いま足した柄は、このバリエーションにだけ出ます。レイヤーの表示・非表示と中身の変更も、このバリエーションだけです。動かす、大きさを変える、消すは、すべてのバリエーションに入ります
+	Artwork you add while a variant is selected shows only in that variant. Moving, resizing and deleting a layer change every variant.	バリエーションを選んでいる間に足した柄は、そのバリエーションにだけ出ます。レイヤーを動かす、大きさを変える、消すは、すべてのバリエーションに入ります。
+	Show in every variant	すべてのバリエーションに出す
+	The layer now shows in every variant.	このレイヤーを、すべてのバリエーションに出しました。
+	This layer shows only in this variant. Show it in every variant and in Shared	このレイヤーは、このバリエーションにだけ出ています。すべてのバリエーションと共通に出します
+	◆ Editing the variant {name}	◆ バリエーション「{name}」を編集中
