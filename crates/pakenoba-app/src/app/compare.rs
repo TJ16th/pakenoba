@@ -40,6 +40,7 @@ pub(super) struct VariantView {
     pub name: String,
     pub decals: Vec<Placed>,
     pub info: InfoData,
+    pub finishes: Vec<pakenoba_core::material::Finish>,
     /// 共通と違うレイヤー（柄の番号と、違い）。
     pub changes: Vec<(usize, Vec<Change>)>,
     /// 共通と違う、表示データの項目の名前。
@@ -50,9 +51,9 @@ impl App {
     /// すべてのバリエーションの状態。バリエーションがなければ、いまの案件 1 つ。
     pub(super) fn variant_views(&self) -> Vec<VariantView> {
         if self.variants.list.is_empty() {
-            return vec![VariantView { name: self.project_name(), decals: self.decals.clone(), info: self.info.clone(), changes: Vec::new(), info_changes: Vec::new() }];
+            return vec![VariantView { name: self.project_name(), decals: self.decals.clone(), info: self.info.clone(), finishes: self.finishes.clone(), changes: Vec::new(), info_changes: Vec::new() }];
         }
-        let (shared, list, shared_info) = self.variant_parts();
+        let super::variants::Parts { decals: shared, list, info: shared_info, finishes: shared_finishes } = self.variant_parts();
         list.iter()
             .map(|v| {
                 let decals = apply(&shared, &v.picks);
@@ -76,7 +77,8 @@ impl App {
                 changes.sort_by_key(|(i, _)| *i);
                 let info = shared_info.with_values(&v.info);
                 let info_changes = v.info.iter().filter(|x| shared_info.field(&x.key).is_some_and(|f| f.value != x.value)).map(|x| x.key.clone()).collect();
-                VariantView { name: v.name.clone(), decals, info, changes, info_changes }
+                let finishes = super::variants::apply_finishes(&shared_finishes, &v.finishes);
+                VariantView { name: v.name.clone(), decals, info, finishes, changes, info_changes }
             })
             .collect()
     }
@@ -85,11 +87,13 @@ impl App {
     fn view_sheet(&mut self, view: &VariantView) -> Vec<u8> {
         let kept = std::mem::replace(&mut self.decals, view.decals.clone());
         let kept_info = std::mem::replace(&mut self.info, view.info.clone());
+        let kept_finishes = std::mem::replace(&mut self.finishes, view.finishes.clone());
         self.refresh_info();
         let (w, h) = (self.sheet.w, self.sheet.h);
         let art = compose(&self.sheet, self.custom[0].as_deref(), false, |rgba| paint(&self.surface, &self.template, &self.decals, Marks::default(), false, Canvas::output(w, h, rgba)));
         self.decals = kept;
         self.info = kept_info;
+        self.finishes = kept_finishes;
         self.refresh_info();
         art
     }
@@ -186,12 +190,14 @@ impl App {
             for (i, view) in views.iter().enumerate() {
                 let kept = std::mem::replace(&mut self.decals, view.decals.clone());
                 let kept_info = std::mem::replace(&mut self.info, view.info.clone());
+                let kept_finishes = std::mem::replace(&mut self.finishes, view.finishes.clone());
                 let marks = self.clean_art(ctx, &rs);
                 let background = [1.0, 1.0, 1.0, 1.0];
                 let shot = self.render_box(&rs, shot_px, self.open, self.yaw, background, false);
                 self.restore_marks(marks);
                 self.decals = kept;
                 self.info = kept_info;
+                self.finishes = kept_finishes;
                 shots[i] = Some(shot?);
             }
             self.refresh_info();

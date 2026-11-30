@@ -356,7 +356,8 @@ impl App {
 
     /// 印（id）のない加工に、印を付ける。柄のレイヤーの印と重ならない数にする。
     pub(super) fn ensure_finish_ids(&mut self) {
-        let mut next = self.decals.iter().map(|d| d.layer.id).chain(self.finishes.iter().map(|f| f.id)).max().unwrap_or(0);
+        let commons = self.variants.common.iter().flatten().map(|d| d.layer.id).chain(self.variants.common_finishes.iter().flatten().map(|f| f.id));
+        let mut next = self.decals.iter().map(|d| d.layer.id).chain(self.finishes.iter().map(|f| f.id)).chain(commons).max().unwrap_or(0);
         let mut seen = std::collections::HashSet::new();
         for finish in &mut self.finishes {
             if finish.id == 0 || !seen.insert(finish.id) || self.decals.iter().any(|d| d.layer.id == finish.id) {

@@ -738,12 +738,13 @@ impl App {
                 Ok(self.layer_json(index))
             }
             "variant.list" => {
-                let (shared, list, _) = self.variant_parts();
+                let super::variants::Parts { decals: shared, list, .. } = self.variant_parts();
                 let variants: Vec<Value> = list
                     .iter()
                     .map(|v| {
                         let changes: Vec<Value> = v.picks.iter().filter(|p| shared.iter().any(|s| s.layer.id == p.layer)).map(|p| json!({ "layer": p.layer, "hidden": p.hidden, "content_changed": p.picture.is_some() })).collect();
-                        json!({ "id": v.id, "name": v.name, "changes": changes })
+                        let finish_changes: Vec<Value> = v.finishes.iter().map(|p| json!({ "finish": p.finish, "hidden": p.hidden, "content_changed": p.content.is_some() })).collect();
+                        json!({ "id": v.id, "name": v.name, "changes": changes, "finish_changes": finish_changes })
                     })
                     .collect();
                 Ok(json!({ "active": self.variants.active, "variants": variants }))
@@ -799,14 +800,11 @@ impl App {
         let runs = self.variant_runs();
         self.output.all_variants = kept_choice;
         let mut out = Vec::new();
-        for (name, decals, info) in runs {
-            let target = name.as_deref().map_or_else(|| path.to_path_buf(), |name| super::export::variant_path(path, name));
-            let kept = std::mem::replace(&mut self.decals, decals);
-            let kept_info = std::mem::replace(&mut self.info, info);
-            self.refresh_info();
+        for run in runs {
+            let target = run.name.as_deref().map_or_else(|| path.to_path_buf(), |name| super::export::variant_path(path, name));
+            let kept = run.swap_into(self);
             let result = f(self, &target);
-            self.decals = kept;
-            self.info = kept_info;
+            super::variants::Run::restore(self, kept);
             out.push(result?);
         }
         Ok(out)

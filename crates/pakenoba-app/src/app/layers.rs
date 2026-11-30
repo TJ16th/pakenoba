@@ -468,7 +468,13 @@ impl App {
             painter.rect_filled(badge, 3.0, egui::Color32::from_gray(30));
             painter.rect_stroke(badge, 3.0, egui::Stroke::new(1.0, egui::Color32::from_gray(90)), egui::StrokeKind::Inside);
             icons::draw_foil_small(&painter, badge.center(), egui::Stroke::new(1.0, egui::Color32::from_gray(230)));
-            let name_rect = egui::Rect::from_min_max(egui::pos2(thumb.right() + 6.0, rect.top() + 2.0), egui::pos2(rect.right() - 6.0, rect.bottom() - 2.0));
+            let mut right = rect.right() - 6.0;
+            if self.finish_varies_here(index) {
+                let mark = ui.put(egui::Rect::from_center_size(egui::pos2(right - 7.0, cy), egui::vec2(14.0, 16.0)), egui::Label::new(egui::RichText::new("◆").size(11.0).color(super::theme::ACCENT)));
+                mark.on_hover_text(t!("Changed only in this variant"));
+                right -= 18.0;
+            }
+            let name_rect = egui::Rect::from_min_max(egui::pos2(thumb.right() + 6.0, rect.top() + 2.0), egui::pos2(right, rect.bottom() - 2.0));
             let label = self.finish_label(index);
             let missing = self.finish_link(index).is_none();
             ui.scope_builder(egui::UiBuilder::new().max_rect(name_rect).layout(egui::Layout::top_down(egui::Align::LEFT)), |ui| {
@@ -487,6 +493,17 @@ impl App {
                 self.select_finish(Some(index));
             }
             response.context_menu(|ui| {
+                if self.finish_only_here(index) && ui.button(t!("Show in every variant")).on_hover_text(t!("This layer shows only in this variant. Show it in every variant and in Shared")).clicked() {
+                    self.show_finish_in_every_variant(index);
+                    ui.close();
+                }
+                if self.finish_varies_here(index) {
+                    if ui.button(t!("Back to the common design")).on_hover_text(t!("Show this layer as in the design shared by every variant")).clicked() {
+                        self.reset_finish_to_common(index);
+                        ui.close();
+                    }
+                    ui.separator();
+                }
                 if ui.button(t!("Remove")).clicked() {
                     self.person("finish.delete", serde_json::json!({ "id": finish.id }));
                     ui.close();

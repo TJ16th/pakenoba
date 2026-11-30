@@ -117,7 +117,7 @@ impl App {
             series.name = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         }
         // 移す項目（案件の共通の値）。
-        let shared = self.variant_parts().2;
+        let shared = self.variant_parts().info;
         for key in move_keys {
             if let Some(field) = shared.field(key) {
                 series.info.fields.push(field.clone());
@@ -239,7 +239,7 @@ impl App {
 
     /// 案件の項目を、シリーズへ移す（値は共通の値）。
     pub(super) fn move_to_series(&mut self, key: &str) {
-        let shared = self.variant_parts().2;
+        let shared = self.variant_parts().info;
         let Some(field) = shared.field(key).cloned() else { return };
         let Some(mut info) = self.series_info().cloned() else { return };
         if info.field(key).is_none() {
@@ -302,7 +302,7 @@ impl App {
             }
         });
         // 新しいシリーズへ移す項目を選ぶ。
-        let shared = self.variant_parts().2;
+        let shared = self.variant_parts().info;
         if saved && !shared.fields.is_empty() {
             ui.label(t!("Move to the new series (shared by every package):"));
             ui.horizontal_wrapped(|ui| {

@@ -162,7 +162,7 @@ impl App {
     pub(super) fn ensure_ids(&mut self) {
         let mut seen = std::collections::HashSet::new();
         // 共通の並び（バリエーションを選んでいる間）にだけ残っている印とも重ならないように。
-        let common = self.variants.common.iter().flatten().map(|d| d.layer.id).max().unwrap_or(0);
+        let common = self.variants.common.iter().flatten().map(|d| d.layer.id).chain(self.finishes.iter().map(|f| f.id)).chain(self.variants.common_finishes.iter().flatten().map(|f| f.id)).max().unwrap_or(0);
         let mut next = self.decals.iter().map(|d| d.layer.id).max().unwrap_or(0).max(common);
         for placed in &mut self.decals {
             if placed.layer.id == 0 || !seen.insert(placed.layer.id) {

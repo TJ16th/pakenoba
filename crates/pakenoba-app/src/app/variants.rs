@@ -6,8 +6,11 @@
 //!
 //! - 表示・非表示と中身（文字、図形、画像の素材）の違い → そのバリエーションの上書き
 //! - それ以外の違い（位置、大きさ、向き、調整、マスク、名前、並び） → 共通（全部のバリエーションに効く）
-//! - 新しく足したレイヤー → 共通に足す（全部のバリエーションに出る。要らないところで隠す）
+//! - バリエーションを選んでいる間に足したレイヤー → 共通には隠して足す（そのバリエーションにだけ出る）。
+//!   共通を選んで足したレイヤーは、全部のバリエーションに出る
 //! - 消したレイヤー → 共通から消す
+//! - 加工（箔押し、エンボス、部分 UV ニス、白版）も同じ決まり。表示・非表示と中身（箔の種類、うねり、高さなど）が
+//!   上書きで、種類と形を借りる柄は共通
 //!
 //! 上書きの中身は、画面の中では絵（`Picture`）で持つ。素材の並びが変わっても、指す絵がずれないため。
 //! ファイルに書くとき、読むときに、素材の番号（`Source`）と行き来する。
@@ -16,7 +19,8 @@ use std::sync::Arc;
 
 use eframe::egui;
 use pakenoba_core::info::{InfoData, InfoValue};
-use pakenoba_core::project::{LayerOverride, Variant};
+use pakenoba_core::material::Finish;
+use pakenoba_core::project::{FinishOverride, LayerOverride, Variant};
 use pakenoba_i18n::t;
 
 use super::App;
@@ -31,6 +35,109 @@ pub(super) struct VariantInfo {
     pub picks: Vec<Pick>,
     /// 表示データの、このバリエーションでの値（共通と違う項目だけ）。
     pub info: Vec<InfoValue>,
+    /// 加工ごとの上書き。
+    pub finishes: Vec<FinishPick>,
+}
+
+/// 加工 1 つの上書き。中身は、箔の種類、うねり、高さ、デボス、縁の幅、つや消しだけを使う。
+#[derive(Clone)]
+pub(super) struct FinishPick {
+    pub finish: u32,
+    pub hidden: Option<bool>,
+    pub content: Option<Finish>,
+}
+
+/// 書き出す 1 回ぶん（`App::variant_runs`）。名前はバリエーションの名前（まとめて書き出すとき）。
+pub(super) struct Run {
+    pub name: Option<String>,
+    pub decals: Vec<Placed>,
+    pub info: InfoData,
+    pub finishes: Vec<Finish>,
+}
+
+impl Run {
+    /// この 1 回ぶんの柄、表示データ、加工を `app` に入れる。元のものを返す（`restore` で戻す）。
+    pub(super) fn swap_into(&self, app: &mut App) -> (Vec<Placed>, InfoData, Vec<Finish>) {
+        let kept = (std::mem::replace(&mut app.decals, self.decals.clone()), std::mem::replace(&mut app.info, self.info.clone()), std::mem::replace(&mut app.finishes, self.finishes.clone()));
+        app.refresh_info();
+        kept
+    }
+
+    pub(super) fn restore(app: &mut App, kept: (Vec<Placed>, InfoData, Vec<Finish>)) {
+        (app.decals, app.info, app.finishes) = kept;
+    }
+}
+
+/// 共通と、全部のバリエーションの上書き（`App::variant_parts`）。
+pub(super) struct Parts {
+    pub decals: Vec<Placed>,
+    pub list: Vec<VariantInfo>,
+    pub info: InfoData,
+    pub finishes: Vec<Finish>,
+}
+
+/// 加工の中身（バリエーションで上書きできるところ）が同じか。
+pub(super) fn same_finish(a: &Finish, b: &Finish) -> bool {
+    a.foil == b.foil && a.wave == b.wave && a.height == b.height && a.deboss == b.deboss && a.edge == b.edge && a.matte == b.matte
+}
+
+fn put_content(target: &mut Finish, content: &Finish) {
+    (target.foil, target.wave, target.height, target.deboss, target.edge, target.matte) = (content.foil, content.wave, content.height, content.deboss, content.edge, content.matte);
+}
+
+/// 共通の加工に、上書きを当てる。
+pub(super) fn apply_finishes(common: &[Finish], picks: &[FinishPick]) -> Vec<Finish> {
+    common
+        .iter()
+        .map(|f| {
+            let mut f = f.clone();
+            if let Some(p) = picks.iter().find(|p| p.finish == f.id && f.id != 0) {
+                if let Some(hidden) = p.hidden {
+                    f.hidden = hidden;
+                }
+                if let Some(content) = &p.content {
+                    put_content(&mut f, content);
+                }
+            }
+            f
+        })
+        .collect()
+}
+
+/// いまの加工の並びを、共通と上書きに分ける。
+pub(super) fn split_finishes(common: &[Finish], working: &[Finish]) -> (Vec<Finish>, Vec<FinishPick>) {
+    let mut shared = Vec::with_capacity(working.len());
+    let mut picks = Vec::new();
+    for f in working {
+        let Some(before) = (f.id != 0).then(|| common.iter().find(|c| c.id == f.id)).flatten() else {
+            shared.push(f.clone());
+            continue;
+        };
+        let hidden = (f.hidden != before.hidden).then_some(f.hidden);
+        let content = (!same_finish(f, before)).then(|| f.clone());
+        if hidden.is_some() || content.is_some() {
+            picks.push(FinishPick { finish: f.id, hidden, content });
+        }
+        let mut kept = f.clone();
+        kept.hidden = before.hidden;
+        put_content(&mut kept, before);
+        shared.push(kept);
+    }
+    (shared, picks)
+}
+
+/// バリエーションを選んでいる間に足した加工を、共通に「隠した状態」で足した並び。2 つめは足した数。
+pub(super) fn with_new_finishes(common: &[Finish], working: &[Finish]) -> (Vec<Finish>, usize) {
+    let mut out = common.to_vec();
+    let mut added = 0;
+    for f in working {
+        if f.id == 0 || common.iter().any(|c| c.id == f.id) {
+            continue;
+        }
+        out.push(Finish { hidden: true, ..f.clone() });
+        added += 1;
+    }
+    (out, added)
 }
 
 /// レイヤー 1 つの上書き。
@@ -59,6 +166,8 @@ pub(super) struct Variants {
     pub common: Option<Vec<Placed>>,
     /// バリエーションを選んでいる間の、共通の表示データ。
     pub common_info: Option<InfoData>,
+    /// バリエーションを選んでいる間の、共通の加工。
+    pub common_finishes: Option<Vec<Finish>>,
 }
 
 /// 表示データを、共通と、値の上書きに分ける。項目の並び、見出し、種類、足した項目は共通に入る。値の違いだけが上書き。
@@ -154,13 +263,21 @@ impl App {
     /// バリエーションを選んでいる間に足した柄を、そのバリエーションだけのものにして知らせる（毎フレーム）。
     pub(super) fn adopt_new_layers(&mut self) {
         let (Some(common), Some(_)) = (&self.variants.common, self.variants.active) else { return };
-        if self.decals.iter().all(|d| d.layer.id != 0 && common.iter().any(|c| c.layer.id == d.layer.id)) {
+        let layers_known = self.decals.iter().all(|d| d.layer.id != 0 && common.iter().any(|c| c.layer.id == d.layer.id));
+        let finishes_known = self.variants.common_finishes.as_ref().is_none_or(|cf| self.finishes.iter().all(|f| f.id != 0 && cf.iter().any(|c| c.id == f.id)));
+        if layers_known && finishes_known {
             return;
         }
         self.ensure_ids();
+        self.ensure_finish_ids();
         let Some(common) = &self.variants.common else { return };
-        let (common, added) = with_new_layers(common, &self.decals);
+        let (common, mut added) = with_new_layers(common, &self.decals);
         self.variants.common = Some(common);
+        if let Some(cf) = &self.variants.common_finishes {
+            let (cf, more) = with_new_finishes(cf, &self.finishes);
+            self.variants.common_finishes = Some(cf);
+            added += more;
+        }
         if added > 0 {
             let name = self.active_variant().map(|v| v.name.clone()).unwrap_or_default();
             self.say(t!("Added to the variant {name} only. It is hidden in the other variants and in Shared (right-click the layer to show it in every variant)."));
@@ -197,7 +314,7 @@ impl App {
 
     /// 共通と、全部のバリエーションの上書き（いま選んでいるものは、いまの並びから分けたもの）。画面は変えない。
     /// 3 つめは共通の表示データ。
-    pub(super) fn variant_parts(&self) -> (Vec<Placed>, Vec<VariantInfo>, InfoData) {
+    pub(super) fn variant_parts(&self) -> Parts {
         match (&self.variants.common, self.variants.active) {
             (Some(common), Some(active)) => {
                 let (common, _) = with_new_layers(common, &self.decals);
@@ -206,10 +323,14 @@ impl App {
                     Some(common_info) => split_info(common_info, &self.info),
                     None => (self.info.clone(), Vec::new()),
                 };
-                let list = self.variants.list.iter().map(|v| if v.id == active { VariantInfo { picks: picks.clone(), info: values.clone(), ..v.clone() } } else { v.clone() }).collect();
-                (shared, list, shared_info)
+                let (shared_finishes, finish_picks) = match &self.variants.common_finishes {
+                    Some(cf) => split_finishes(&with_new_finishes(cf, &self.finishes).0, &self.finishes),
+                    None => (self.finishes.clone(), Vec::new()),
+                };
+                let list = self.variants.list.iter().map(|v| if v.id == active { VariantInfo { picks: picks.clone(), info: values.clone(), finishes: finish_picks.clone(), ..v.clone() } } else { v.clone() }).collect();
+                Parts { decals: shared, list, info: shared_info, finishes: shared_finishes }
             }
-            _ => (self.decals.clone(), self.variants.list.clone(), self.info.clone()),
+            _ => Parts { decals: self.decals.clone(), list: self.variants.list.clone(), info: self.info.clone(), finishes: self.finishes.clone() },
         }
     }
 
@@ -220,21 +341,26 @@ impl App {
         }
         self.checkpoint();
         self.ensure_ids();
-        let (shared, list, shared_info) = self.variant_parts();
+        self.ensure_finish_ids();
+        let Parts { decals: shared, list, info: shared_info, finishes: shared_finishes } = self.variant_parts();
         self.variants.list = list;
         match target {
             Some(id) => {
-                let (picks, values) = self.variants.list.iter().find(|v| v.id == id).map(|v| (v.picks.clone(), v.info.clone())).unwrap_or_default();
+                let (picks, values, finish_picks) = self.variants.list.iter().find(|v| v.id == id).map(|v| (v.picks.clone(), v.info.clone(), v.finishes.clone())).unwrap_or_default();
                 self.decals = apply(&shared, &picks);
                 self.info = shared_info.with_values(&values);
+                self.finishes = apply_finishes(&shared_finishes, &finish_picks);
                 self.variants.common = Some(shared);
                 self.variants.common_info = Some(shared_info);
+                self.variants.common_finishes = Some(shared_finishes);
             }
             None => {
                 self.decals = shared;
                 self.info = shared_info;
+                self.finishes = shared_finishes;
                 self.variants.common = None;
                 self.variants.common_info = None;
+                self.variants.common_finishes = None;
             }
         }
         self.variants.active = target;
@@ -247,15 +373,18 @@ impl App {
         let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| t!("Variant {}", id));
         self.checkpoint();
         self.ensure_ids();
+        self.ensure_finish_ids();
         // いま選んでいるものの上書きを、そのまま写す（新しいバリエーションは、いまの見た目から始まる）。
-        let (shared, mut list, shared_info) = self.variant_parts();
-        let (picks, values) = self.variants.active.and_then(|a| list.iter().find(|v| v.id == a)).map(|v| (v.picks.clone(), v.info.clone())).unwrap_or_default();
-        list.push(VariantInfo { id, name, picks: picks.clone(), info: values.clone() });
+        let Parts { decals: shared, mut list, info: shared_info, finishes: shared_finishes } = self.variant_parts();
+        let (picks, values, finish_picks) = self.variants.active.and_then(|a| list.iter().find(|v| v.id == a)).map(|v| (v.picks.clone(), v.info.clone(), v.finishes.clone())).unwrap_or_default();
+        list.push(VariantInfo { id, name, picks: picks.clone(), info: values.clone(), finishes: finish_picks.clone() });
         self.variants.list = list;
         self.decals = apply(&shared, &picks);
         self.info = shared_info.with_values(&values);
+        self.finishes = apply_finishes(&shared_finishes, &finish_picks);
         self.variants.common = Some(shared);
         self.variants.common_info = Some(shared_info);
+        self.variants.common_finishes = Some(shared_finishes);
         self.variants.active = Some(id);
         self.variants_changed();
         id
@@ -306,11 +435,11 @@ impl App {
     }
 
     /// 書き出す柄の並び。「すべてのバリエーション」なら、バリエーションごとに（名前と並び）。そうでなければ、いま見えている並びだけ。
-    pub(super) fn variant_runs(&self) -> Vec<(Option<String>, Vec<Placed>, InfoData)> {
+    pub(super) fn variant_runs(&self) -> Vec<Run> {
         if !self.output.all_variants || self.variants.list.is_empty() {
-            return vec![(None, self.decals.clone(), self.info.clone())];
+            return vec![Run { name: None, decals: self.decals.clone(), info: self.info.clone(), finishes: self.finishes.clone() }];
         }
-        let (shared, list, shared_info) = self.variant_parts();
+        let Parts { decals: shared, list, info: shared_info, finishes: shared_finishes } = self.variant_parts();
         let mut used: Vec<String> = Vec::new();
         list.iter()
             .map(|v| {
@@ -320,7 +449,7 @@ impl App {
                     name = format!("{name}{}", v.id);
                 }
                 used.push(name.clone());
-                (Some(name), apply(&shared, &v.picks), shared_info.with_values(&v.info))
+                Run { name: Some(name), decals: apply(&shared, &v.picks), info: shared_info.with_values(&v.info), finishes: apply_finishes(&shared_finishes, &v.finishes) }
             })
             .collect()
     }
@@ -372,6 +501,7 @@ impl App {
                     })
                     .collect(),
                 info: v.info.clone(),
+                finishes: v.finishes.iter().map(|p| FinishOverride { finish: p.finish, hidden: p.hidden, content: p.content.clone() }).collect(),
             })
             .collect();
         (variants, lost)
@@ -382,11 +512,15 @@ impl App {
         self.variants.list = list;
         self.variants.common = None;
         self.variants.common_info = None;
+        self.variants.common_finishes = None;
         self.variants.active = None;
         if let Some(id) = active
             && let Some(v) = self.variants.list.iter().find(|v| v.id == id)
         {
-            let (picks, values) = (v.picks.clone(), v.info.clone());
+            let (picks, values, finish_picks) = (v.picks.clone(), v.info.clone(), v.finishes.clone());
+            let shared_finishes = std::mem::take(&mut self.finishes);
+            self.finishes = apply_finishes(&shared_finishes, &finish_picks);
+            self.variants.common_finishes = Some(shared_finishes);
             let shared = std::mem::take(&mut self.decals);
             self.decals = apply(&shared, &picks);
             self.variants.common = Some(shared);
@@ -491,6 +625,50 @@ impl App {
     }
 }
 
+impl App {
+    fn common_finish(&self, index: usize) -> Option<&Finish> {
+        let f = self.finishes.get(index)?;
+        self.variants.common_finishes.as_ref()?.iter().find(|c| c.id == f.id && c.id != 0)
+    }
+
+    /// いま選んでいるバリエーションで、その加工を共通と違えているか（レイヤーの欄の印）。
+    pub(super) fn finish_varies_here(&self, index: usize) -> bool {
+        let (Some(c), Some(f)) = (self.common_finish(index), self.finishes.get(index)) else { return false };
+        c.hidden != f.hidden || !same_finish(c, f)
+    }
+
+    /// その加工を、共通と同じに戻す。元に戻せる。
+    pub(super) fn reset_finish_to_common(&mut self, index: usize) {
+        let Some(c) = self.common_finish(index).cloned() else { return };
+        self.checkpoint();
+        let f = &mut self.finishes[index];
+        f.hidden = c.hidden;
+        put_content(f, &c);
+        self.art_dirty = true;
+        self.back_dirty = true;
+    }
+
+    /// その加工が、このバリエーションでだけ出ている（共通では隠れている）か。
+    pub(super) fn finish_only_here(&self, index: usize) -> bool {
+        self.common_finish(index).is_some_and(|c| c.hidden) && self.finishes.get(index).is_some_and(|f| !f.hidden)
+    }
+
+    /// その加工を、すべてのバリエーションと共通に出す。元に戻せる。
+    pub(super) fn show_finish_in_every_variant(&mut self, index: usize) {
+        if !self.finish_only_here(index) {
+            return;
+        }
+        let id = self.finishes[index].id;
+        self.checkpoint();
+        if let Some(cf) = &mut self.variants.common_finishes {
+            for c in cf.iter_mut().filter(|c| c.id == id) {
+                c.hidden = false;
+            }
+        }
+        self.say(t!("The layer now shows in every variant."));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -564,6 +742,61 @@ mod tests {
     }
 
     #[test]
+    fn 加工も_表示と中身はバリエーションごと_足した加工はそのバリエーションだけ() {
+        use pakenoba_core::material::{Finish, Foil};
+        let mut app = App::new(&super::super::Initial::default());
+        app.decals = vec![placed(1, false, 1)];
+        app.finishes = vec![Finish { id: 10, ..Finish::foil(Foil::Gold, 1) }];
+        let a = app.add_variant(Some("A".into()));
+        let b = app.add_variant(Some("B".into()));
+        // A では箔を隠す。B では銀にする。
+        app.select_variant(Some(a));
+        app.finishes[0].hidden = true;
+        assert!(app.finish_varies_here(0));
+        app.select_variant(Some(b));
+        assert!(!app.finishes[0].hidden, "B では見える");
+        app.finishes[0].foil = Foil::Silver;
+        // B を選んだまま、エンボスを足す。
+        app.finishes.push(Finish::emboss(1, false));
+        app.adopt_new_layers();
+        let emboss = app.finishes[1].id;
+        assert!(emboss != 0 && emboss != 10 && emboss != 1);
+        assert!(app.finish_only_here(1));
+        // 共通では、金で見えていて、エンボスは隠れている。
+        app.select_variant(None);
+        assert_eq!((app.finishes[0].foil, app.finishes[0].hidden), (Foil::Gold, false));
+        assert!(app.finishes.iter().find(|f| f.id == emboss).unwrap().hidden);
+        // 保存して開き直しても同じ（A を選んだ状態で）。
+        app.select_variant(Some(a));
+        let project = app.project().unwrap();
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        project.write(&mut bytes).unwrap();
+        bytes.set_position(0);
+        let mut again = App::new(&super::super::Initial::default());
+        let opened = pakenoba_core::project::Project::read(bytes).unwrap();
+        assert!(opened.problems.is_empty(), "{:?}", opened.problems);
+        let problems = again.apply_project(opened.project);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(again.finishes[0].hidden, "A では箔が隠れている");
+        again.select_variant(Some(b));
+        assert_eq!(again.finishes[0].foil, Foil::Silver);
+        assert!(!again.finishes.iter().find(|f| f.id == emboss).unwrap().hidden, "B ではエンボスが見える");
+        // まとめて書き出すときは、バリエーションごとの加工。
+        again.output.all_variants = true;
+        let runs = again.variant_runs();
+        let foils: Vec<_> = runs.iter().map(|r| (r.name.clone().unwrap(), r.finishes[0].hidden, r.finishes[0].foil, r.finishes.iter().find(|f| f.id == emboss).unwrap().hidden)).collect();
+        assert_eq!(foils, [("A".to_owned(), true, Foil::Gold, true), ("B".to_owned(), false, Foil::Silver, false)]);
+        // B のエンボスを、すべてに出す。
+        let index = again.finishes.iter().position(|f| f.id == emboss).unwrap();
+        again.show_finish_in_every_variant(index);
+        again.select_variant(Some(a));
+        assert!(!again.finishes.iter().find(|f| f.id == emboss).unwrap().hidden);
+        // A の箔の「共通に戻す」。
+        again.reset_finish_to_common(0);
+        assert!(!again.finishes[0].hidden);
+    }
+
+    #[test]
     fn すべてのバリエーションを_1_つずつ別のファイルに書き出す() {
         let mut app = App::new(&super::super::Initial::default());
         app.decals = vec![placed(1, false, 1), placed(2, false, 2)];
@@ -578,7 +811,7 @@ mod tests {
         assert_eq!(app.variant_runs().len(), 1);
         app.output.all_variants = true;
         let runs = app.variant_runs();
-        let shown: Vec<_> = runs.iter().map(|(name, d, _)| (name.clone().unwrap_or_default(), d[0].layer.hidden, d[1].layer.hidden)).collect();
+        let shown: Vec<_> = runs.iter().map(|r| (r.name.clone().unwrap_or_default(), r.decals[0].layer.hidden, r.decals[1].layer.hidden)).collect();
         assert_eq!(shown, [("EU".to_owned(), true, false), ("JP".to_owned(), false, true)]);
 
         let dir = std::env::temp_dir().join(format!("pakenoba-variants-{}", std::process::id()));

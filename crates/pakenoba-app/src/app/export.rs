@@ -18,14 +18,13 @@ pub(super) enum ExportKind {
 }
 
 /// 書き出す 1 回ぶん: バリエーションの名前（ファイルの名前に足す。None なら足さない）と、柄の並び。
-pub(super) type Run = (Option<String>, Vec<crate::paint::Placed>);
+pub(super) type Run = (Option<String>, Vec<crate::paint::Placed>, Vec<pakenoba_core::material::Finish>);
 
 /// 書き出しに要る、案件の写し（別のスレッドへ渡す）。
 pub(super) struct ExportCopy {
     dims: super::Dims,
     /// 書き出す柄の並び。バリエーションをまとめて書き出すときは、バリエーションごと（名前をファイルの名前に足す）。
     runs: Vec<Run>,
-    finishes: Vec<pakenoba_core::material::Finish>,
     bases: [Option<super::base::BaseArt>; 2],
     output: super::outputs::OutputSettings,
     project: Option<PathBuf>,
@@ -257,22 +256,20 @@ impl App {
             return;
         }
         let mut runs = Vec::new();
-        for (name, decals, info) in self.variant_runs() {
-            let kept = std::mem::replace(&mut self.decals, decals);
-            let kept_info = std::mem::replace(&mut self.info, info);
-            self.refresh_info();
+        for run in self.variant_runs() {
+            let kept = run.swap_into(self);
             let sharp = self.with_sharp_text(|app| app.decals.clone());
-            self.decals = kept;
-            self.info = kept_info;
-            runs.push((name, sharp));
+            super::variants::Run::restore(self, kept);
+            runs.push((run.name, sharp, run.finishes));
         }
-        let copy = ExportCopy { dims: self.dims, runs, finishes: self.finishes.clone(), bases: self.bases.clone(), output: self.output.clone(), project: self.file.path.clone() };
+        let copy = ExportCopy { dims: self.dims, runs, bases: self.bases.clone(), output: self.output.clone(), project: self.file.path.clone() };
         let target = path.clone();
         let handle = std::thread::spawn(move || {
             let (mut app, runs) = App::headless(copy);
             let mut said = Vec::new();
-            for (name, decals) in runs {
+            for (name, decals, finishes) in runs {
                 app.decals = decals;
+                app.finishes = finishes;
                 let target = name.as_deref().map_or_else(|| target.clone(), |name| variant_path(&target, name));
                 let result = match kind {
                     ExportKind::Psd => app.psd_message(&target),
@@ -328,7 +325,7 @@ impl App {
         let (template, surface, _) = copy.dims.build();
         (app.dims, app.built_dims, app.template, app.surface) = (copy.dims, Some(copy.dims), template, surface);
         app.sheet = crate::art::make_sheet_art(&app.template);
-        (app.finishes, app.bases, app.output) = (copy.finishes, copy.bases, copy.output);
+        (app.bases, app.output) = (copy.bases, copy.output);
         app.file.path = copy.project;
         app.refit_bases();
         (app, copy.runs)

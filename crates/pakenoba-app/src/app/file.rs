@@ -172,7 +172,7 @@ impl App {
             })
             .collect();
         // バリエーションを選んでいる間は、共通の並びと、上書きに分けて書く。
-        let (shared, list, info) = self.variant_parts();
+        let super::variants::Parts { decals: shared, list, info, finishes } = self.variant_parts();
         let (variants, _) = self.variants_for_file(&list);
         let decals = shared
             .iter()
@@ -182,7 +182,7 @@ impl App {
                 Ok(Placement { decal: placed.decal, back: placed.back, source, layer: placed.layer.clone() })
             })
             .collect::<Result<Vec<_>, String>>()?;
-        Ok(Project { shape: self.dims.shape(), material: self.material, finishes: self.finishes.clone(), assets, decals, base: self.bases[0].as_ref().map(|b| b.file.clone()), back_base: self.bases[1].as_ref().map(|b| b.file.clone()), log: self.log.clone(), versions: self.versions.clone(), variants, variant: self.variants.active, info, series: self.series.as_ref().map(|s| s.link.clone()) })
+        Ok(Project { shape: self.dims.shape(), material: self.material, finishes, assets, decals, base: self.bases[0].as_ref().map(|b| b.file.clone()), back_base: self.bases[1].as_ref().map(|b| b.file.clone()), log: self.log.clone(), versions: self.versions.clone(), variants, variant: self.variants.active, info, series: self.series.as_ref().map(|s| s.link.clone()) })
     }
 
     /// 状態の印。案件のファイルに入るもの（型、寸法、柄、素材、展開図の絵）から作る。
@@ -227,6 +227,9 @@ impl App {
                 }
                 for i in &v.info {
                     (&i.key, &i.value).hash(&mut hasher);
+                }
+                for p in &v.finishes {
+                    (p.finish, p.hidden, p.content.as_ref().map(|c| (c.foil, c.wave, c.deboss, c.matte, c.height.to_bits(), c.edge.to_bits()))).hash(&mut hasher);
                 }
             }
         }
@@ -362,6 +365,7 @@ impl App {
                     })
                     .collect(),
                 info: v.info,
+                finishes: v.finishes.into_iter().map(|o| variants::FinishPick { finish: o.finish, hidden: o.hidden, content: o.content }).collect(),
             })
             .collect();
         self.info = project.info;

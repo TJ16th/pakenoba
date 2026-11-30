@@ -857,6 +857,20 @@ pub struct Variant {
     pub layers: Vec<LayerOverride>,
     /// 表示データの、このバリエーションでの値（共通と違う項目だけ）。
     pub info: Vec<InfoValue>,
+    /// 加工ごとの上書き（`Finish::id` で指す）。
+    pub finishes: Vec<FinishOverride>,
+}
+
+/// バリエーションでの、加工 1 つの上書き。加工の種類と、形を借りる柄、名前は共通のまま。
+#[derive(Debug, Clone, PartialEq)]
+pub struct FinishOverride {
+    /// 上書きする加工の印（`Finish::id`）。
+    pub finish: u32,
+    /// 表示・非表示（None なら共通のまま）。
+    pub hidden: Option<bool>,
+    /// 中身（箔の種類、うねり、エンボスの高さ、デボス、縁の幅、つや消し）。None なら共通のまま。
+    /// 種類、形を借りる柄、名前、印、表示は、ここに入っていても使わない。
+    pub content: Option<Finish>,
 }
 
 /// バリエーションでの、レイヤー 1 つの上書き。位置や大きさ、調整などは共通のまま。
@@ -1111,6 +1125,28 @@ struct VariantEntry {
     layers: Vec<VariantLayerEntry>,
     #[serde(rename = "info", default, skip_serializing_if = "Vec::is_empty")]
     info: Vec<InfoValueEntry>,
+    #[serde(rename = "finish", default, skip_serializing_if = "Vec::is_empty")]
+    finishes: Vec<VariantFinishEntry>,
+}
+
+/// バリエーションでの、加工 1 つの上書き（ファイルでの形）。中身は、書いてある値だけを共通の加工に重ねる。
+#[derive(Serialize, Deserialize, Default)]
+struct VariantFinishEntry {
+    finish: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hidden: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    foil: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wave: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    height: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    deboss: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    edge: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    matte: Option<bool>,
 }
 
 /// バリエーションでの、レイヤー 1 つの上書き（ファイルでの形）。中身は、柄と同じく `asset`、`builtin`、`text`、`shape` のどれか。
@@ -1864,6 +1900,31 @@ impl Project {
                         })
                         .collect(),
                     info: v.info.iter().map(|i| InfoValueEntry { key: i.key.clone(), value: i.value.clone() }).collect(),
+                    finishes: v
+                        .finishes
+                        .iter()
+                        .map(|o| {
+                            let mut entry = VariantFinishEntry { finish: o.finish, hidden: o.hidden, ..Default::default() };
+                            // 中身は、その加工の種類で意味のある値だけを書く。
+                            let kind = self.finishes.iter().find(|f| f.id == o.finish).map(|f| f.kind);
+                            if let (Some(c), Some(kind)) = (&o.content, kind) {
+                                match kind {
+                                    FinishKind::Foil => {
+                                        entry.foil = Some(c.foil.key().to_owned());
+                                        entry.wave = Some(c.wave);
+                                    }
+                                    FinishKind::Emboss => {
+                                        entry.height = Some(tidy(c.height));
+                                        entry.deboss = Some(c.deboss);
+                                        entry.edge = Some(tidy(c.edge));
+                                    }
+                                    FinishKind::SpotUv => entry.matte = Some(c.matte),
+                                    FinishKind::White => {}
+                                }
+                            }
+                            entry
+                        })
+                        .collect(),
                 })
                 .collect(),
             active_variant: self.variant.unwrap_or(0),
@@ -2486,7 +2547,28 @@ fn from_v1<R: Read + Seek>(table: toml::Table, zip: &mut ZipArchive<R>) -> Resul
                 values.push(InfoValue { key: v.key.clone(), value: v.value.clone() });
             }
         }
-        variants.push(Variant { id: entry.id, name: entry.name.clone(), layers, info: values });
+        let mut overrides: Vec<FinishOverride> = Vec::new();
+        for o in &entry.finishes {
+            let Some(base) = finishes.iter().find(|f| f.id == o.finish && f.id != 0) else { continue };
+            if overrides.iter().any(|x| x.finish == o.finish) {
+                continue;
+            }
+            let clamp = |v: Option<f64>, range: &std::ops::RangeInclusive<f32>, default: f32| v.filter(|v| v.is_finite()).map_or(default, |v| (v as f32).clamp(*range.start(), *range.end()));
+            let has_content = o.foil.is_some() || o.wave.is_some() || o.height.is_some() || o.deboss.is_some() || o.edge.is_some() || o.matte.is_some();
+            let content = has_content.then(|| Finish {
+                foil: o.foil.as_deref().and_then(Foil::from_key).unwrap_or(base.foil),
+                wave: o.wave.map_or(base.wave, |w| w.min(100)),
+                height: if o.height.is_some() { clamp(o.height, &EMBOSS_HEIGHT, base.height) } else { base.height },
+                deboss: o.deboss.unwrap_or(base.deboss),
+                edge: if o.edge.is_some() { clamp(o.edge, &EMBOSS_EDGE, base.edge) } else { base.edge },
+                matte: o.matte.unwrap_or(base.matte),
+                ..base.clone()
+            });
+            if o.hidden.is_some() || content.is_some() {
+                overrides.push(FinishOverride { finish: o.finish, hidden: o.hidden, content });
+            }
+        }
+        variants.push(Variant { id: entry.id, name: entry.name.clone(), layers, info: values, finishes: overrides });
     }
     let variant = (manifest.active_variant != 0 && variants.iter().any(|v| v.id == manifest.active_variant)).then_some(manifest.active_variant);
     Ok(Opened { project: Project { shape, material, finishes, assets, decals, base, back_base, log: Vec::new(), versions: Vec::new(), variants, variant, info, series }, problems })
@@ -2620,9 +2702,19 @@ mod tests {
         info
     }
 
+    fn sample_finishes() -> Vec<Finish> {
+        vec![Finish { id: 900, name: Some("箔".to_owned()), hidden: true, wave: 0, ..Finish::foil(Foil::Hologram, 1) }, Finish { id: 901, height: 0.8, edge: 1.5, ..Finish::emboss(1, true) }, Finish { id: 902, ..Finish::spot_uv(1, true) }, Finish { id: 903, ..Finish::white(1) }]
+    }
+
     fn sample_variants() -> Vec<Variant> {
         vec![
-            Variant { id: 1, name: "日本向け".to_owned(), layers: vec![LayerOverride { layer: 1, hidden: Some(true), source: None }], info: vec![InfoValue { key: "model".to_owned(), value: "HA-30/JP".to_owned() }] },
+            Variant {
+                id: 1,
+                name: "日本向け".to_owned(),
+                layers: vec![LayerOverride { layer: 1, hidden: Some(true), source: None }],
+                info: vec![InfoValue { key: "model".to_owned(), value: "HA-30/JP".to_owned() }],
+                finishes: vec![FinishOverride { finish: 900, hidden: Some(false), content: None }],
+            },
             Variant {
                 id: 2,
                 name: "EU".to_owned(),
@@ -2631,6 +2723,12 @@ mod tests {
                     LayerOverride { layer: 3, hidden: Some(false), source: Some(Source::Text(TextSpec { text: "Made in Japan".to_owned(), font: "Noto Sans".to_owned(), style: "Bold".to_owned(), size: 3.0, color: [10, 20, 30], align: TextAlign::Justify, spacing: 20.0, leading: 1.25, width: 30.0, scale: 90.0 })) },
                 ],
                 info: Vec::new(),
+                // 共通の加工（sample の finishes）に、中身を重ねたもの。
+                finishes: vec![
+                    FinishOverride { finish: 900, hidden: None, content: Some(Finish { foil: Foil::Gold, wave: 30, ..sample_finishes()[0].clone() }) },
+                    FinishOverride { finish: 901, hidden: Some(true), content: Some(Finish { height: 1.2, deboss: false, edge: 0.5, ..sample_finishes()[1].clone() }) },
+                    FinishOverride { finish: 902, hidden: None, content: Some(Finish { matte: false, ..sample_finishes()[2].clone() }) },
+                ],
             },
         ]
     }
@@ -2730,7 +2828,7 @@ mod tests {
             LogEntry { time: "2026-11-24T12:00:00+09:00".to_owned(), actor: "person".to_owned(), command: "layer.blend.set".to_owned(), args: serde_json::json!({ "ids": [1, 2], "blend": "multiply" }) },
             LogEntry { time: "2026-11-24T12:01:00+09:00".to_owned(), actor: "agent:claude".to_owned(), command: "layer.visible".to_owned(), args: serde_json::Value::Null },
         ];
-        Project { shape, material: Material { paper: Paper::Kraft, coat: Coat::GlossPp }, finishes: vec![Finish { id: 900, name: Some("箔".to_owned()), hidden: true, wave: 0, ..Finish::foil(Foil::Hologram, 1) }, Finish { id: 901, height: 0.8, edge: 1.5, ..Finish::emboss(1, true) }, Finish { id: 902, ..Finish::spot_uv(1, true) }, Finish { id: 903, ..Finish::white(1) }], assets, decals, base, back_base, log, versions: Vec::new(), variants: sample_variants(), variant: Some(2), info: sample_info(), series: Some(SeriesLink { path: "../シリーズ/スピーカー.pknbs".to_owned(), name: "スピーカー".to_owned(), updated: "2026-11-28T14:00:00+09:00".to_owned(), info: sample_info() }) }
+        Project { shape, material: Material { paper: Paper::Kraft, coat: Coat::GlossPp }, finishes: sample_finishes(), assets, decals, base, back_base, log, versions: Vec::new(), variants: sample_variants(), variant: Some(2), info: sample_info(), series: Some(SeriesLink { path: "../シリーズ/スピーカー.pknbs".to_owned(), name: "スピーカー".to_owned(), updated: "2026-11-28T14:00:00+09:00".to_owned(), info: sample_info() }) }
     }
 
     fn bytes_of(project: &Project) -> Vec<u8> {
