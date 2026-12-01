@@ -26,6 +26,8 @@ pub struct InfoField {
     /// 値（改行で行を分ける）。バーコードなら番号。
     pub value: String,
     pub kind: FieldKind,
+    /// 必須の項目（空なら表示の検査で「問題」）。
+    pub required: bool,
 }
 
 /// 項目の種類。
@@ -155,25 +157,28 @@ impl InfoPreset {
 
     /// ひな形の項目（値は空。バーコードは番号の例を入れない）。
     pub fn fields(self) -> Vec<InfoField> {
-        let text = |key: &str, label: &str| InfoField { key: key.to_owned(), label: label.to_owned(), value: String::new(), kind: FieldKind::Text };
+        let text = |key: &str, label: &str| InfoField { key: key.to_owned(), label: label.to_owned(), value: String::new(), kind: FieldKind::Text, required: false };
+        // 必須の印は、決まりで表示が求められている項目に付ける（日本: 電気用品安全法の表示事項のうち包装で見るもの。
+        // EU: 一般製品安全規則 (EU) 2023/988 の第 9 条の製造者の名前、郵便の住所、電子的な連絡先と、型番などの識別）。
+        let must = |field: InfoField| InfoField { required: true, ..field };
         match self {
             InfoPreset::ApplianceJapan => vec![
-                text("product", t!("Product")),
-                text("model", t!("Model number")),
-                text("rating", t!("Rating")),
+                must(text("product", t!("Product"))),
+                must(text("model", t!("Model number"))),
+                must(text("rating", t!("Rating"))),
                 text("origin", t!("Country of origin")),
-                text("maker", t!("Manufacturer / seller")),
+                must(text("maker", t!("Manufacturer / seller"))),
                 text("address", t!("Address")),
                 text("contact", t!("Contact")),
                 InfoField { kind: FieldKind::Barcode(Symbology::Ean13), ..text("jan", t!("JAN code")) },
             ],
             // 英語の見出しは、EU の決まりの言葉に合わせる（訳さない。仕向地の言語で直す）。
             InfoPreset::ApplianceEu => vec![
-                text("eu_manufacturer", "Manufacturer"),
-                text("eu_address", "Postal address"),
-                text("eu_contact", "Contact (e-mail / website)"),
+                must(text("eu_manufacturer", "Manufacturer")),
+                must(text("eu_address", "Postal address")),
+                must(text("eu_contact", "Contact (e-mail / website)")),
                 text("eu_responsible", "EU responsible person"),
-                text("model", "Model"),
+                must(text("model", "Model")),
                 text("origin", "Made in"),
                 InfoField { kind: FieldKind::Barcode(Symbology::Ean13), ..text("ean", "EAN") },
             ],
@@ -192,6 +197,124 @@ impl InfoData {
             }
         }
         added
+    }
+}
+
+/// JIS Z 8305 の 1 ポイント（mm）。日本の食品表示基準のポイントは、これで測る。
+pub const JIS_POINT: f32 = 0.3514;
+/// DTP の 1 ポイント（1/72 インチ、mm）。米国の決まりのポイントは、これで測る。
+pub const DTP_POINT: f32 = 0.352_78;
+
+/// 表示の文字の大きさの決まり（表示の検査で使う。案件ごとに 1 つ選ぶ）。
+/// 値は、出典の本文で確かめたもの（`source` に出典と確かめた日）。決まりは変わるので、ここを直せば検査も変わる。
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum SizeRule {
+    /// 文字の大きさは確かめない（必須の項目だけ）。
+    #[default]
+    Off,
+    /// 日本の食品表示基準: 8 ポイント以上。表示可能面積がおおむね 150 cm² 以下なら 5.5 ポイント以上（JIS Z 8305）。
+    JapanFood,
+    /// EU の規則 (EU) No 1169/2011 第 13 条: x ハイト 1.2 mm 以上。いちばん大きい面が 80 cm² 未満なら 0.9 mm 以上。
+    EuFood,
+    /// 米国カリフォルニア州 Proposition 65 の警告（27 CCR 25602）: 6 ポイント以上（ほかの消費者向けの情報の、いちばん大きい文字より小さくしない）。
+    UsProp65,
+    /// 自分で決めた大きさ（ポイント。DTP のポイント）。
+    Custom(f32),
+}
+
+/// 何で測るか。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Measure {
+    /// 文字の大きさ（全角 1 文字の高さ。活字の大きさ）。
+    Em,
+    /// 小文字 x の高さ。
+    XHeight,
+}
+
+/// 決まりから出した下限。
+#[derive(Clone, Debug, PartialEq)]
+pub struct SizeLimit {
+    pub measure: Measure,
+    /// 下限（mm）。
+    pub min_mm: f32,
+    /// 下限を、決まりの言葉で（「8 ポイント」「x ハイト 1.2 mm」）。
+    pub label: String,
+    /// 面積で下限が変わる決まりなら、どの面積を使い、どちらに入ったか（注意として出す）。
+    pub area_note: Option<String>,
+}
+
+impl SizeRule {
+    pub const CHOICES: [SizeRule; 5] = [SizeRule::Off, SizeRule::JapanFood, SizeRule::EuFood, SizeRule::UsProp65, SizeRule::Custom(6.0)];
+
+    /// ファイルに書く名前。
+    pub fn key(self) -> &'static str {
+        match self {
+            SizeRule::Off => "",
+            SizeRule::JapanFood => "jp_food",
+            SizeRule::EuFood => "eu_food",
+            SizeRule::UsProp65 => "us_prop65",
+            SizeRule::Custom(_) => "custom",
+        }
+    }
+
+    pub fn from_key(key: &str, pt: f32) -> Option<SizeRule> {
+        Some(match key {
+            "" => SizeRule::Off,
+            "jp_food" => SizeRule::JapanFood,
+            "eu_food" => SizeRule::EuFood,
+            "us_prop65" => SizeRule::UsProp65,
+            "custom" => SizeRule::Custom(if pt.is_finite() && pt > 0.0 { pt.clamp(2.0, 72.0) } else { 6.0 }),
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            SizeRule::Off => t!("Do not check text size"),
+            SizeRule::JapanFood => t!("Japan, food labelling standard (8 pt / 5.5 pt)"),
+            SizeRule::EuFood => t!("EU, Regulation 1169/2011 (x-height 1.2 mm / 0.9 mm)"),
+            SizeRule::UsProp65 => t!("US California, Proposition 65 warning (6 pt)"),
+            SizeRule::Custom(_) => t!("Your own minimum (pt)"),
+        }
+    }
+
+    /// 出典と、確かめた日。
+    pub fn source(self) -> Option<&'static str> {
+        match self {
+            SizeRule::Off | SizeRule::Custom(_) => None,
+            SizeRule::JapanFood => Some(t!("Food Labelling Standards (Cabinet Office Ordinance No. 10 of 2015), Article 8 and Article 19 (checked 2026-11-26)")),
+            SizeRule::EuFood => Some(t!("Regulation (EU) No 1169/2011, Article 13(2) and (3), Annex IV (checked 2026-11-26)")),
+            SizeRule::UsProp65 => Some(t!("27 CCR 25602(a) and 25603 (checked 2026-11-26)")),
+        }
+    }
+
+    /// 下限。`printable` は表示可能面積の見積もり（cm²。外側の面の合計）、`largest` はいちばん大きい面（cm²）。
+    pub fn limit(self, printable: f32, largest: f32) -> Option<SizeLimit> {
+        match self {
+            SizeRule::Off => None,
+            SizeRule::JapanFood => {
+                let small = printable <= 150.0;
+                let pt = if small { 5.5 } else { 8.0 };
+                let note = if small {
+                    t!("The printable area was estimated at {printable:.0} cm² (the outer faces), 150 cm² or less, so 5.5 pt applies")
+                } else {
+                    t!("The printable area was estimated at {printable:.0} cm² (the outer faces), over 150 cm², so 8 pt applies")
+                };
+                Some(SizeLimit { measure: Measure::Em, min_mm: pt * JIS_POINT, label: t!("{pt} pt (JIS)"), area_note: Some(note) })
+            }
+            SizeRule::EuFood => {
+                let small = largest < 80.0;
+                let mm = if small { 0.9 } else { 1.2 };
+                let note = if small {
+                    t!("The largest surface was estimated at {largest:.0} cm², under 80 cm², so an x-height of 0.9 mm applies")
+                } else {
+                    t!("The largest surface was estimated at {largest:.0} cm², 80 cm² or more, so an x-height of 1.2 mm applies")
+                };
+                Some(SizeLimit { measure: Measure::XHeight, min_mm: mm, label: t!("x-height {mm} mm"), area_note: Some(note) })
+            }
+            SizeRule::UsProp65 => Some(SizeLimit { measure: Measure::Em, min_mm: 6.0 * DTP_POINT, label: t!("6 pt").to_owned(), area_note: None }),
+            SizeRule::Custom(pt) => Some(SizeLimit { measure: Measure::Em, min_mm: pt * DTP_POINT, label: t!("{pt} pt"), area_note: None }),
+        }
     }
 }
 
@@ -467,7 +590,7 @@ mod tests {
         assert_eq!(data.new_key("Rated power"), "rated_power");
         assert_eq!(data.new_key("定格"), "field");
         assert_eq!(data.new_key("2nd line"), "field_2nd_line");
-        data.fields.push(InfoField { key: "rated_power".into(), label: String::new(), value: String::new(), kind: FieldKind::Text });
+        data.fields.push(InfoField { key: "rated_power".into(), label: String::new(), value: String::new(), kind: FieldKind::Text, required: false });
         assert_eq!(data.new_key("Rated power"), "rated_power_2");
         assert!(valid_key("eu_contact") && !valid_key("EU") && !valid_key("1a") && !valid_key(""));
     }

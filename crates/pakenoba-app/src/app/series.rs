@@ -442,7 +442,7 @@ mod tests {
     use pakenoba_core::info::FieldKind;
 
     fn field(key: &str, value: &str) -> InfoField {
-        InfoField { key: key.into(), label: key.into(), value: value.into(), kind: FieldKind::Text }
+        InfoField { key: key.into(), label: key.into(), value: value.into(), kind: FieldKind::Text, required: false }
     }
 
     #[test]

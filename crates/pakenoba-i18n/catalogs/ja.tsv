@@ -1851,3 +1851,36 @@ blend	Color	カラー
 	Saved the panel layout {name}.	パネルの並び「{name}」を保存しました。
 	Switched to the panel layout {}.	パネルの並び「{}」にしました。
 	e.g. Laptop, Two screens	例: ノート PC、2 画面
+	"{name}": the text does not fit in the block even at the smallest size	「{name}」: いちばん小さい文字にしても、枠に入りません
+	"{name}": the text is {mm:.2} mm ({pt:.1} pt), smaller than {min}	「{name}」: 文字が {mm} mm（{pt} ポイント）で、{min} より小さい
+	"{name}": the x-height is {mm:.2} mm, smaller than {min}	「{name}」: x ハイトが {mm} mm で、{min} より小さい
+	"{name}": the x-height of the font could not be read, so the size was not checked	「{name}」: フォントの x ハイトが読めないので、大きさを確かめていません
+	27 CCR 25602(a) and 25603 (checked 2026-11-26)	27 CCR 25602(a)・25603（2026-11-26 に確認）
+	6 pt	6 ポイント
+	Check that this field is filled in and printed in an info block	この項目が埋まっていて、表示枠に入っているかを検査する
+	Do not check text size	文字の大きさは確かめない
+	EU, Regulation 1169/2011 (x-height 1.2 mm / 0.9 mm)	EU 食品情報規則 1169/2011（x ハイト 1.2 mm / 0.9 mm）
+	Food Labelling Standards (Cabinet Office Ordinance No. 10 of 2015), Article 8 and Article 19 (checked 2026-11-26)	食品表示基準（平成 27 年内閣府令第 10 号）第 8 条・第 19 条（2026-11-26 に確認）
+	Japan, food labelling standard (8 pt / 5.5 pt)	日本の食品表示基準（8 ポイント / 5.5 ポイント）
+	Label check	表示の検査
+	No info block is shown on the package, so the required fields are not printed	箱に表示枠が出ていないので、必須の項目が印刷されません
+	Nothing found	見つかったことはありません
+	Regulation (EU) No 1169/2011, Article 13(2) and (3), Annex IV (checked 2026-11-26)	規則 (EU) No 1169/2011 第 13 条 2・3 項、附属書 IV（2026-11-26 に確認）
+	Required	必須
+	Select this info block	この表示枠を選ぶ
+	Smallest text	いちばん小さい文字
+	The check only points things out. The final decision is made by a person.	検査は気づいたことを知らせるだけです。最終の判断は人がします。
+	The largest surface was estimated at {largest:.0} cm², 80 cm² or more, so an x-height of 1.2 mm applies	いちばん大きい面を {largest} cm² と見積もりました。80 cm² 以上なので、x ハイト 1.2 mm を使います
+	The largest surface was estimated at {largest:.0} cm², under 80 cm², so an x-height of 0.9 mm applies	いちばん大きい面を {largest} cm² と見積もりました。80 cm² 未満なので、x ハイト 0.9 mm を使います
+	The printable area was estimated at {printable:.0} cm² (the outer faces), 150 cm² or less, so 5.5 pt applies	表示可能面積を {printable} cm²（外側の面の合計）と見積もりました。150 cm² 以下なので、5.5 ポイントを使います
+	The printable area was estimated at {printable:.0} cm² (the outer faces), over 150 cm², so 8 pt applies	表示可能面積を {printable} cm²（外側の面の合計）と見積もりました。150 cm² を超えるので、8 ポイントを使います
+	The required field "{label}" is empty	必須の項目「{label}」が空です
+	The required field "{label}" is empty in the variant "{name}"	必須の項目「{label}」が、バリエーション「{name}」で空です
+	The required field "{label}" is not in any shown info block	必須の項目「{label}」が、どの表示枠にも入っていません
+	The text size rule "{}" is not known to this version, so text size is not checked	文字の大きさの決まり「{}」は、この版では知らないので、文字の大きさは確かめません
+	The warning must also be no smaller than the largest other consumer information on the package. Check that by eye.	警告は、箱のほかの消費者向けの情報の、いちばん大きい文字より小さくしてはいけません。目で確かめてください。
+	US California, Proposition 65 warning (6 pt)	米国カリフォルニア州 Proposition 65 の警告（6 ポイント）
+	Your own minimum (pt)	自分で決めた下限（ポイント）
+	x-height {mm} mm	x ハイト {mm} mm
+	{pt} pt	{pt} ポイント
+	{pt} pt (JIS)	{pt} ポイント（JIS）

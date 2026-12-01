@@ -131,6 +131,16 @@ impl Fonts {
         self.families().first().cloned()
     }
 
+    /// 小文字 x の高さの、文字の大きさ（全角 1 文字の高さ）に対する割合。描くときと同じフォントを選ぶ
+    /// （求めたフォントがなければ、はじめのフォント）。フォントが読めなければ None。
+    pub fn x_height_ratio(&mut self, family: &str, style: &str) -> Option<f32> {
+        let used = if self.has(family) { family.to_owned() } else { self.default_family()? };
+        let style = if style.is_empty() || used != family { "Regular" } else { style };
+        let face = self.db().face(&used, style).or_else(|| self.db().resolve(&used, style).map(|(face, _)| face))?;
+        let upem = face.units_per_em();
+        (upem > 0.0 && face.x_height() > 0.0).then(|| (face.x_height() / upem) as f32)
+    }
+
     /// 文字を描く。
     pub fn render(&mut self, spec: &TextSpec) -> Result<TextArt, String> {
         self.render_at(spec, TEXT_PX_PER_MM, MAX_PIXELS)

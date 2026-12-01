@@ -284,7 +284,7 @@ impl App {
                 if !self.pristine() && !self.open_tab() {
                     return Err(t!("Could not open a new tab").to_owned());
                 }
-                self.apply_project(pakenoba_core::project::Project { shape: super::Dims::for_shape(0, 0.5).shape(), material: Default::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None, info: Default::default(), series: None });
+                self.apply_project(pakenoba_core::project::Project { shape: super::Dims::for_shape(0, 0.5).shape(), material: Default::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None, info: Default::default(), series: None, info_rule: Default::default() });
                 self.file.path = None;
                 self.mark_saved();
                 Ok(Value::Null)
@@ -542,7 +542,7 @@ impl App {
                     };
                     match info.field_mut(key) {
                         Some(f) => f.value = value,
-                        None if add && pakenoba_core::info::valid_key(key) => info.fields.push(pakenoba_core::info::InfoField { key: key.clone(), label: key.clone(), value, kind: pakenoba_core::info::FieldKind::Text }),
+                        None if add && pakenoba_core::info::valid_key(key) => info.fields.push(pakenoba_core::info::InfoField { key: key.clone(), label: key.clone(), value, kind: pakenoba_core::info::FieldKind::Text, required: false }),
                         None => return Err(t!("There is no field \"{key}\" (see info.get)")),
                     }
                 }
@@ -601,6 +601,16 @@ impl App {
                 }
                 Ok(json!({ "variant": self.variants.active, "series": self.series.as_ref().map(|s| s.link.name.clone()), "fields": fields }))
             }
+            "info.check" => {
+                let findings = self.info_findings();
+                let (printable, largest) = self.face_areas();
+                let list: Vec<Value> = findings
+                    .iter()
+                    .map(|f| json!({ "level": match f.level { super::infocheck::Level::Problem => "problem", super::infocheck::Level::Caution => "caution" }, "text": f.text, "id": f.block.map(|i| self.decals[i].layer.id) }))
+                    .collect();
+                let rule = self.info_rule;
+                Ok(json!({ "rule": rule.key(), "rule_pt": if let pakenoba_core::info::SizeRule::Custom(pt) = rule { Some(pt) } else { None }, "rule_name": rule.name(), "source": rule.source(), "faces_cm2": (printable * 10.0).round() / 10.0, "largest_face_cm2": (largest * 10.0).round() / 10.0, "findings": list }))
+            }
             "info.set" => {
                 let values = args.get("values").and_then(Value::as_object).ok_or_else(|| t!("\"values\" is an object of field keys and values").to_owned())?;
                 let add = args.get("add").and_then(Value::as_bool).unwrap_or(false);
@@ -627,7 +637,7 @@ impl App {
                         continue;
                     }
                     if self.info.field(&key).is_none() {
-                        let field = pakenoba_core::info::InfoField { key: key.clone(), label: key.clone(), value: String::new(), kind: pakenoba_core::info::FieldKind::Text };
+                        let field = pakenoba_core::info::InfoField { key: key.clone(), label: key.clone(), value: String::new(), kind: pakenoba_core::info::FieldKind::Text, required: false };
                         if let Some(common) = &mut self.variants.common_info {
                             common.fields.push(field.clone());
                         }
@@ -668,7 +678,7 @@ impl App {
                         Some(k) => pakenoba_core::info::FieldKind::from_name(k).ok_or_else(|| t!("\"kind\" is text, ean13, ean8, upca, qr or marks").to_owned())?,
                     };
                     let value = args.get("value").and_then(Value::as_str).unwrap_or_default().to_owned();
-                    let field = pakenoba_core::info::InfoField { key: key.clone(), label: if label.is_empty() { key.clone() } else { label }, value: String::new(), kind };
+                    let field = pakenoba_core::info::InfoField { key: key.clone(), label: if label.is_empty() { key.clone() } else { label }, value: String::new(), kind, required: args.get("required").and_then(Value::as_bool).unwrap_or(false) };
                     if let Some(common) = &mut self.variants.common_info {
                         common.fields.push(field.clone());
                     }

@@ -845,6 +845,8 @@ pub struct Project {
     pub info: InfoData,
     /// 入っているシリーズ（入っていなければ None）。
     pub series: Option<crate::series::SeriesLink>,
+    /// 表示の文字の大きさの決まり（表示の検査）。
+    pub info_rule: crate::info::SizeRule,
 }
 
 /// バリエーション 1 つ。共通の柄に、レイヤーごとの上書きを重ねる。
@@ -1026,6 +1028,12 @@ struct Manifest {
     /// 入っているシリーズ（と、シリーズの表示データの写し）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     series: Option<SeriesEntry>,
+    /// 表示の文字の大きさの決まり（`jp_food`、`eu_food`、`us_prop65`、`custom`。確かめないなら書かない）。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    info_rule: String,
+    /// `info_rule = "custom"` のときの下限（ポイント）。
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    info_rule_pt: f64,
 }
 
 /// 入っているシリーズ（ファイルでの形）。
@@ -1042,7 +1050,7 @@ struct SeriesEntry {
 
 /// 表示データを、ファイルの形にする。
 pub(crate) fn info_entries(data: &InfoData) -> Vec<InfoFieldEntry> {
-    data.fields.iter().map(|f| InfoFieldEntry { key: f.key.clone(), label: f.label.clone(), value: f.value.clone(), kind: if f.kind == FieldKind::Text { String::new() } else { f.kind.name().to_owned() } }).collect()
+    data.fields.iter().map(|f| InfoFieldEntry { key: f.key.clone(), label: f.label.clone(), value: f.value.clone(), kind: if f.kind == FieldKind::Text { String::new() } else { f.kind.name().to_owned() }, required: f.required }).collect()
 }
 
 /// 表示データを、ファイルの形から読む。名前が使えない項目と、名前が重なった項目は外して知らせる。知らない種類は文字にする。
@@ -1061,7 +1069,7 @@ pub(crate) fn read_info(entries: &[InfoFieldEntry], problems: &mut Vec<String>) 
                 FieldKind::Text
             })
         };
-        info.fields.push(InfoField { key: entry.key.clone(), label: entry.label.clone(), value: entry.value.clone(), kind });
+        info.fields.push(InfoField { key: entry.key.clone(), label: entry.label.clone(), value: entry.value.clone(), kind, required: entry.required });
     }
     info
 }
@@ -1077,6 +1085,9 @@ pub(crate) struct InfoFieldEntry {
     /// `text`（書かない）、`ean13`、`ean8`、`upca`。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     kind: String,
+    /// 必須の項目。
+    #[serde(default, skip_serializing_if = "is_false")]
+    required: bool,
 }
 
 /// バリエーションでの、表示データの値 1 つ（ファイルでの形）。
@@ -1744,6 +1755,10 @@ fn is_zero_u8(value: &u8) -> bool {
     *value == 0
 }
 
+fn is_zero_f64(value: &f64) -> bool {
+    *value == 0.0
+}
+
 fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -1930,6 +1945,11 @@ impl Project {
             active_variant: self.variant.unwrap_or(0),
             info: info_entries(&self.info),
             series: self.series.as_ref().map(|link| SeriesEntry { path: link.path.clone(), name: link.name.clone(), updated: link.updated.clone(), info: info_entries(&link.info) }),
+            info_rule: self.info_rule.key().to_owned(),
+            info_rule_pt: match self.info_rule {
+                crate::info::SizeRule::Custom(pt) => tidy(pt),
+                _ => 0.0,
+            },
         }
     }
 
@@ -2571,7 +2591,11 @@ fn from_v1<R: Read + Seek>(table: toml::Table, zip: &mut ZipArchive<R>) -> Resul
         variants.push(Variant { id: entry.id, name: entry.name.clone(), layers, info: values, finishes: overrides });
     }
     let variant = (manifest.active_variant != 0 && variants.iter().any(|v| v.id == manifest.active_variant)).then_some(manifest.active_variant);
-    Ok(Opened { project: Project { shape, material, finishes, assets, decals, base, back_base, log: Vec::new(), versions: Vec::new(), variants, variant, info, series }, problems })
+    let info_rule = crate::info::SizeRule::from_key(&manifest.info_rule, manifest.info_rule_pt as f32).unwrap_or_else(|| {
+        problems.push(t!("The text size rule \"{}\" is not known to this version, so text size is not checked", manifest.info_rule));
+        crate::info::SizeRule::Off
+    });
+    Ok(Opened { project: Project { shape, material, finishes, assets, decals, base, back_base, log: Vec::new(), versions: Vec::new(), variants, variant, info, series, info_rule }, problems })
 }
 
 /// グループの入れ子とクリッピングマスクの決まりに合うように、印を直す（読むとき、並べ替えたあと）。
@@ -2828,7 +2852,7 @@ mod tests {
             LogEntry { time: "2026-11-24T12:00:00+09:00".to_owned(), actor: "person".to_owned(), command: "layer.blend.set".to_owned(), args: serde_json::json!({ "ids": [1, 2], "blend": "multiply" }) },
             LogEntry { time: "2026-11-24T12:01:00+09:00".to_owned(), actor: "agent:claude".to_owned(), command: "layer.visible".to_owned(), args: serde_json::Value::Null },
         ];
-        Project { shape, material: Material { paper: Paper::Kraft, coat: Coat::GlossPp }, finishes: sample_finishes(), assets, decals, base, back_base, log, versions: Vec::new(), variants: sample_variants(), variant: Some(2), info: sample_info(), series: Some(SeriesLink { path: "../シリーズ/スピーカー.pknbs".to_owned(), name: "スピーカー".to_owned(), updated: "2026-11-28T14:00:00+09:00".to_owned(), info: sample_info() }) }
+        Project { shape, material: Material { paper: Paper::Kraft, coat: Coat::GlossPp }, finishes: sample_finishes(), assets, decals, base, back_base, log, versions: Vec::new(), variants: sample_variants(), variant: Some(2), info: sample_info(), series: Some(SeriesLink { path: "../シリーズ/スピーカー.pknbs".to_owned(), name: "スピーカー".to_owned(), updated: "2026-11-28T14:00:00+09:00".to_owned(), info: sample_info() }), info_rule: crate::info::SizeRule::Custom(7.0) }
     }
 
     fn bytes_of(project: &Project) -> Vec<u8> {
@@ -2939,7 +2963,7 @@ mod tests {
 
     #[test]
     fn 柄も素材もない案件を_保存して開ける() {
-        let project = Project { shape: shape(Kind::TuckBox), material: Material::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None, info: InfoData::default(), series: None };
+        let project = Project { shape: shape(Kind::TuckBox), material: Material::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None, info: InfoData::default(), series: None, info_rule: Default::default() };
         let opened = reopen(&project);
         assert!(opened.problems.is_empty());
         assert_eq!(opened.project, project);
@@ -3298,7 +3322,7 @@ mod tests {
         big.save(&path).unwrap();
         assert_eq!(Project::open(&path).unwrap().project, big);
         // 小さい案件で上書きしても、前の中身が後ろに残らない。
-        let small = Project { shape: shape(Kind::TuckBox), material: Material::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None, info: InfoData::default(), series: None };
+        let small = Project { shape: shape(Kind::TuckBox), material: Material::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None, info: InfoData::default(), series: None, info_rule: Default::default() };
         small.save(&path).unwrap();
         assert_eq!(Project::open(&path).unwrap().project, small);
         assert_eq!(fs::read(&path).unwrap(), bytes_of(&small));
@@ -3375,6 +3399,7 @@ mod tests {
             variant: None,
             info: InfoData::default(),
             series: None,
+            info_rule: Default::default(),
         }
     }
 

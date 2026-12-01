@@ -520,8 +520,8 @@ mod tests {
             return;
         }
         let mut data = pakenoba_core::info::InfoData::default();
-        data.fields.push(InfoField { key: "support".into(), label: "Support".into(), value: "https://example.com/support".into(), kind: FieldKind::Qr });
-        data.fields.push(InfoField { key: "marks".into(), label: "Marks".into(), value: "CE\nNothing".into(), kind: FieldKind::Marks });
+        data.fields.push(InfoField { key: "support".into(), label: "Support".into(), value: "https://example.com/support".into(), kind: FieldKind::Qr, required: false });
+        data.fields.push(InfoField { key: "marks".into(), label: "Marks".into(), value: "CE\nNothing".into(), kind: FieldKind::Marks, required: false });
         let slot = InfoSlot { mark_size: 6.0, frame: false, ..InfoSlot::default() };
         // 赤い 2:1 の絵を「CE」として渡す。
         let mut asked = Vec::new();

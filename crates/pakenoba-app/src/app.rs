@@ -24,6 +24,7 @@ mod select;
 mod sharp;
 mod variants;
 mod info;
+mod infocheck;
 mod aigen;
 mod imagegen;
 mod steps;
@@ -749,6 +750,8 @@ struct App {
     variants: variants::Variants,
     /// バリエーションを足す前に、名前を聞く窓。
     new_variant: Option<variants::NewVariant>,
+    /// 表示の文字の大きさの決まり（表示の検査。案件に保存する）。
+    info_rule: pakenoba_core::info::SizeRule,
     /// 表示データ（製品の情報。いま選んでいるバリエーションの値を当てたもの）。案件の段の値だけで、シリーズの値は `series` に。
     info: pakenoba_core::info::InfoData,
     /// 入っているシリーズ。
@@ -933,6 +936,7 @@ impl App {
             sharp: sharp::SharpState::default(),
             variants: variants::Variants::default(),
             new_variant: None,
+            info_rule: Default::default(),
             info: Default::default(),
             series: None,
             series_move: Vec::new(),

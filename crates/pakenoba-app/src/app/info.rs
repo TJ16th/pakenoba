@@ -309,7 +309,7 @@ impl App {
                 if ui.button(t!("Add a field")).clicked() {
                     self.checkpoint();
                     let key = self.info.new_key("field");
-                    self.info.fields.push(InfoField { key, label: t!("New field").to_owned(), value: String::new(), kind: FieldKind::Text });
+                    self.info.fields.push(InfoField { key, label: t!("New field").to_owned(), value: String::new(), kind: FieldKind::Text, required: false });
                 }
                 if ui.button(t!("Import CSV…")).on_hover_text(t!("Two columns (field, value) fill this variant. A header row starting with \"variant\" and one row per variant fills each variant (missing ones are made).")).clicked()
                     && let Some(path) = rfd::FileDialog::new().add_filter("CSV", &["csv", "txt"]).pick_file()
@@ -436,6 +436,7 @@ impl App {
                     }
                 }
                 ui.horizontal(|ui| {
+                    changed |= ui.checkbox(&mut field.required, t!("Required")).on_hover_text(t!("Check that this field is filled in and printed in an info block")).changed();
                     ui.weak(&field.key).on_hover_text(t!("The field's name, used by import and AI"));
                     if varied && ui.small_button(t!("Back to the shared value")).clicked() {
                         reset = true;
@@ -551,6 +552,8 @@ impl App {
                 self.add_info_block(None, None, None);
             }
             ui.separator();
+            self.info_check(ui);
+            ui.separator();
             let blocks = self.info_blocks();
             if blocks.is_empty() {
                 ui.weak(t!("No info blocks yet."));
@@ -644,9 +647,9 @@ impl App {
         let key = if valid_key(name) { name.to_owned() } else { self.info.new_key(name) };
         // バリエーションを選んでいる間に足した項目は、共通にも入る（値は空）。
         if let Some(common) = &mut self.variants.common_info {
-            common.fields.push(InfoField { key: key.clone(), label: name.to_owned(), value: String::new(), kind: FieldKind::Text });
+            common.fields.push(InfoField { key: key.clone(), label: name.to_owned(), value: String::new(), kind: FieldKind::Text, required: false });
         }
-        self.info.fields.push(InfoField { key: key.clone(), label: name.to_owned(), value: String::new(), kind: FieldKind::Text });
+        self.info.fields.push(InfoField { key: key.clone(), label: name.to_owned(), value: String::new(), kind: FieldKind::Text, required: false });
         done.added += 1;
         key
     }
@@ -684,7 +687,7 @@ pub(super) fn import_message(done: &Imported) -> String {
 
 /// 表示データの JSON（コマンドの結果）。
 pub(super) fn info_json(data: &InfoData) -> serde_json::Value {
-    serde_json::Value::Array(data.fields.iter().map(|f| serde_json::json!({ "key": f.key, "label": f.label, "value": f.value, "kind": f.kind.name() })).collect())
+    serde_json::Value::Array(data.fields.iter().map(|f| serde_json::json!({ "key": f.key, "label": f.label, "value": f.value, "kind": f.kind.name(), "required": f.required })).collect())
 }
 
 #[cfg(test)]
@@ -800,8 +803,8 @@ mod tests {
         assert_eq!((w, h), (800, 400), "SVG は、ほしい細かさで描き直す");
         assert!(mark_art(&app.assets, "nothing", 100.0).is_none());
 
-        app.info.fields.push(InfoField { key: "support".into(), label: "サポート".into(), value: "https://example.com/support".into(), kind: FieldKind::Qr });
-        app.info.fields.push(InfoField { key: "marks".into(), label: "マーク".into(), value: "Sample\nSample".into(), kind: FieldKind::Marks });
+        app.info.fields.push(InfoField { key: "support".into(), label: "サポート".into(), value: "https://example.com/support".into(), kind: FieldKind::Qr, required: false });
+        app.info.fields.push(InfoField { key: "marks".into(), label: "マーク".into(), value: "Sample\nSample".into(), kind: FieldKind::Marks, required: false });
         let index = app.add_info_block(None, Some(InfoSlot { mark_size: 7.0, ..InfoSlot::default() }), Some([60.0, 45.0]));
         let Picture::Info(art) = &app.decals[index].picture else { panic!() };
         assert!(art.notes.is_empty(), "{:?}", art.notes);
