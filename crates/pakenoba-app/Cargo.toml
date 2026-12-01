@@ -42,6 +42,7 @@ vectorcraft-doc = { git = "https://github.com/storytold/vectorcraft", rev = "db9
 craft-update = { git = "https://github.com/storytold/craft-libs", rev = "ba25ccd233934d1b2f74e3c0f235168bf5f13ef3", features = ["egui"] }
 # 色の管理（ICC）。入稿用の PDF の絵を CMYK にする。Rust だけで書かれ、CC0 の CMYK プロファイル（FOGRA39 に合わせたもの）を持つ。
 craft-cms = { git = "https://github.com/storytold/craft-libs", rev = "ba25ccd233934d1b2f74e3c0f235168bf5f13ef3" }
+craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "ba25ccd233934d1b2f74e3c0f235168bf5f13ef3", features = ["serde", "native-windows"] }
 # 案件をまたぐ設定（コレクションの登録）を、人が読める形で覚える。
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

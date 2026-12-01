@@ -21,6 +21,16 @@ opt-level = 3
 # W1: Windows で、拡大率の違うディスプレイの間へウィンドウをドラッグすると、元の画面へ引き戻される（大きさが
 # 行ったり来たりする）のを直す（Windows が勧める大きさと位置をそのまま使う。winit #4341 と同じ）。
 # ほかに、Windows の日本語入力の手直し（W18、W19）も入る。一覧は、そのリポジトリの PATCHES.md。
-# いちばん新しいコミット（a517b38）は WindowEvent に項目を足していて、本家の egui-winit 0.37 と合わないので、その 1 つ前を使う。
+# egui も Craft 版にしたので（2026-12-01）、winit も craft-libs と同じ a517b38 にそろえた。
 [patch.crates-io]
-winit = { git = "https://github.com/storytold/winit.git", rev = "ae48c756a3b81125eb796c0cc6dccf60990d1181" }
+# winit と egui は Craft のアプリと同じ版（craft-libs の [patch] と同じコミット。craft-ui の docking などが Craft 版の egui を前提にしている）。
+winit = { git = "https://github.com/storytold/winit.git", rev = "a517b3846ee8457d84ee4975110bfda6797c44dc" }
+ecolor = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+emath = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+epaint = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+epaint_default_fonts = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+egui = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+egui-winit = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+egui-wgpu = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+egui_glow = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
+eframe = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
