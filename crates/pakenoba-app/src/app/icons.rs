@@ -399,6 +399,14 @@ pub(super) fn draw_menu(painter: &egui::Painter, c: Pos2, stroke: Stroke) {
     }
 }
 
+/// 保存（フロッピーディスク）。
+pub(super) fn draw_save(painter: &egui::Painter, c: Pos2, stroke: Stroke) {
+    let p = |x: f32, y: f32| c + vec2(x, y);
+    painter.add(Shape::closed_line(vec![p(-6.5, -6.5), p(4.0, -6.5), p(6.5, -4.0), p(6.5, 6.5), p(-6.5, 6.5)], stroke));
+    painter.add(Shape::line(vec![p(-3.5, -6.5), p(-3.5, -2.5), p(3.0, -2.5), p(3.0, -6.5)], stroke));
+    painter.add(Shape::closed_line(vec![p(-4.0, 1.5), p(4.0, 1.5), p(4.0, 6.5), p(-4.0, 6.5)], stroke));
+}
+
 /// 元に戻す（左へ回る矢印）。
 pub(super) fn draw_undo(painter: &egui::Painter, c: Pos2, stroke: Stroke) {
     draw_back_arrow(painter, c, stroke, false);

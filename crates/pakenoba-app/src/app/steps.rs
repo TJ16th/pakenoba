@@ -124,9 +124,20 @@ impl App {
         }
     }
 
-    /// 上の帯の、元に戻す・やり直すのボタン。
+    /// 上の帯の、保存、元に戻す、やり直すのボタン（Office のクイックアクセスと同じ考え方）。
     pub(super) fn undo_redo_buttons(&mut self, ui: &mut egui::Ui) {
         let size = egui::vec2(26.0, 24.0);
+        let unsaved = self.unsaved();
+        let tip = if unsaved { t!("Save (Ctrl+S) — there are unsaved changes") } else { t!("Save (Ctrl+S)") };
+        let response = icons::bare_button(ui, size, false, !self.is_saving(), tip, icons::draw_save);
+        if unsaved {
+            // 保存していない変更があれば、右上に小さな点。
+            ui.painter().circle_filled(response.rect.right_top() + egui::vec2(-6.0, 6.0), 2.5, theme::ACCENT);
+        }
+        if response.clicked() {
+            self.file.action = Some(super::file::FileAction::Save);
+        }
+        ui.add_space(6.0);
         let back = self.history.can_undo();
         let tip = if back { t!("Undo (Ctrl+Z)") } else { t!("Nothing to undo") };
         if icons::bare_button(ui, size, false, back, tip, icons::draw_undo).clicked() {
