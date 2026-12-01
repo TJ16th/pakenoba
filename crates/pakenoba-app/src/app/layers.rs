@@ -383,13 +383,6 @@ impl App {
     /// 右の欄の、レイヤー（PhotoCraft のレイヤーの欄と同じ並び）。
     /// 上から: 見出しのタブ、絞り込み、描画モードと不透明度、ロックと塗り、レイヤーの一覧、いちばん下のボタン。
     pub(super) fn layers(&mut self, ui: &mut egui::Ui) {
-        if let Some(tab) = icons::panel_tabs(ui, &[t!("Layers"), t!("Undo history")], self.side_tab) {
-            self.side_tab = tab;
-        }
-        if self.side_tab == 1 {
-            self.history_list(ui);
-            return;
-        }
         super::theme::panel_body().show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
             self.layer_filter_row(ui);

@@ -27,6 +27,7 @@ mod info;
 mod aigen;
 mod imagegen;
 mod steps;
+mod dock;
 mod series;
 mod compare;
 pub(crate) mod settings;
@@ -547,7 +548,8 @@ struct App {
     /// 素材の欄を開いているか。
     assets_open: bool,
     /// 素材の欄の位置。真なら「道具、素材、箱」の並び、偽なら「素材、道具、箱」の並び。
-    assets_inside: bool,
+    /// デザインの工程のパネルの並び（組み替えと、名前を付けて保存した並び）。
+    dock: dock::DockState,
     /// 素材の欄から箱へ運んでいる途中の素材。
     carry: Option<usize>,
     /// 柄の操作の履歴（元に戻す、やり直す）。
@@ -747,8 +749,6 @@ struct App {
     variants: variants::Variants,
     /// バリエーションを足す前に、名前を聞く窓。
     new_variant: Option<variants::NewVariant>,
-    /// 右の列の下の欄のタブ（0 はレイヤー、1 は履歴）。
-    side_tab: usize,
     /// 表示データ（製品の情報。いま選んでいるバリエーションの値を当てたもの）。案件の段の値だけで、シリーズの値は `series` に。
     info: pakenoba_core::info::InfoData,
     /// 入っているシリーズ。
@@ -817,7 +817,8 @@ impl App {
             output_kind: if initial.peek.is_some() { peek::PEEK_OUTPUT } else { 0 },
             assets: assets::bundled(),
             assets_open: initial.assets.is_some(),
-            assets_inside: initial.assets.unwrap_or(true),
+            // パネルの並びは、設定と同じフォルダに覚える（自動のテストでは覚えない）。
+            dock: dock::DockState::load(if cfg!(test) || initial.quiet { None } else { initial.settings.as_ref().and_then(|f| f.parent().map(std::path::Path::to_path_buf)).or_else(settings::data_dir) }),
             carry: None,
             history: history::History::default(),
             editing: false,
@@ -932,7 +933,6 @@ impl App {
             sharp: sharp::SharpState::default(),
             variants: variants::Variants::default(),
             new_variant: None,
-            side_tab: 0,
             info: Default::default(),
             series: None,
             series_move: Vec::new(),
@@ -1766,15 +1766,7 @@ impl eframe::App for App {
             }
             Workspace::Design => {
                 self.options_bar(ui);
-                // 素材の欄は、道具の帯の箱側（ア）か、外側（イ）。どちらがよいかは、触って決める。
-                if self.assets_inside {
-                    self.tool_strip(ui);
-                    self.assets_panel(ui);
-                } else {
-                    self.assets_panel(ui);
-                    self.tool_strip(ui);
-                }
-                self.design_side(ui);
+                self.tool_strip(ui);
             }
             Workspace::Info => {
                 self.info_data_panel(ui);
@@ -1786,7 +1778,12 @@ impl eframe::App for App {
             }
         }
         self.rebuild_if_needed();
-        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.views(ui, frame));
+        if self.workspace == Workspace::Design {
+            // 素材、立体と展開図、プロパティ、レイヤー、作業の履歴、エージェントは、組み替えられるパネル（dock.rs）。
+            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.dock_area(ui, frame));
+        } else {
+            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.views(ui, frame));
+        }
         self.settle_hover(ui.ctx());
     }
 }

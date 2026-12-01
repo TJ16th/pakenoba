@@ -124,21 +124,14 @@ impl App {
     }
 
     /// 左（デザイン）: 素材の欄。
-    pub(super) fn assets_panel(&mut self, ui: &mut egui::Ui) {
-        if !self.assets_open {
-            return;
-        }
-        egui::Panel::left("assets").resizable(true).default_size(236.0).size_range(170.0..=520.0).show(ui, |ui| {
+    /// 素材の欄の中身（パネルの組み替えの「素材」）。見出しのタブは、組み替えの部品が描く。
+    pub(super) fn assets_body(&mut self, ui: &mut egui::Ui) {
+        {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.strong(t!("Assets"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.small_button(t!("Open large")).on_hover_text(t!("Find and import from your registered folders on the Assets screen")).clicked() {
                         self.toggle_library();
-                    }
-                    let tip = if self.assets_inside { t!("Move the assets panel to the left of the toolbar") } else { t!("Move the assets panel to the right of the toolbar") };
-                    if ui.small_button(t!("Position")).on_hover_text(tip).clicked() {
-                        self.assets_inside = !self.assets_inside;
                     }
                 });
             });
@@ -174,7 +167,7 @@ impl App {
                     self.toggle_library();
                 }
             });
-        });
+        }
     }
 
     /// 一覧に出す絵。初めて出すときに作る。

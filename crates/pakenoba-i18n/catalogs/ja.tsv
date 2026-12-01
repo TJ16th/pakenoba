@@ -63,9 +63,6 @@
 	Assets	素材
 	Open large	大きく開く
 	Find and import from your registered folders on the Assets screen	「素材」の画面で、登録したフォルダから探して取り込みます
-	Move the assets panel to the left of the toolbar	素材の欄を、道具の帯の左へ移す
-	Move the assets panel to the right of the toolbar	素材の欄を、道具の帯の右へ移す
-	Position	位置
 	Thumbnail size	絵の大きさ
 	Built-in samples	付属の見本
 	This project's assets	この案件の素材
@@ -597,7 +594,6 @@
 	Select artwork in the Design step	デザインの工程で、柄を選ぶと使えます
 	Preferences	環境設定
 	Assets screen	「素材」の画面
-	Assets panel	素材の欄
 	Fit to window	全体を表示
 	Select three or more pieces of artwork	柄を 3 つ以上選ぶと使えます
 	Select artwork that uses an asset	素材を使っている柄を選ぶと使えます
@@ -1841,3 +1837,17 @@ blend	Color	カラー
 	Make the whole window smaller or larger: text, buttons and panels. Smaller sizes leave more room on low-resolution screens	文字、ボタン、欄をまとめて小さく・大きくします。小さくすると、解像度の低い画面でも広く使えます
 	Save (Ctrl+S)	保存（Ctrl+S）
 	Save (Ctrl+S) — there are unsaved changes	保存（Ctrl+S）— 保存していない変更があります
+	A layout with this name is replaced.	同じ名前の並びは置き換えます。
+	Back to the default layout	既定の並びに戻す
+	Box and dieline	立体と展開図
+	Could not move the panel: {e:?}	パネルを動かせませんでした: {e:?}
+	Could not save the panel layout: {e}	パネルの並びを保存できませんでした: {e}
+	Delete a saved layout	保存した並びを消す
+	Keep the current arrangement of panels under a name, to switch back to it later	いまのパネルの並びに名前を付けて残し、あとで切り替えられるようにします
+	Panel layout	パネルの並び
+	Panels	パネル
+	Save this layout	パネルの並びを保存
+	Save this layout…	いまの並びを保存…
+	Saved the panel layout {name}.	パネルの並び「{name}」を保存しました。
+	Switched to the panel layout {}.	パネルの並び「{}」にしました。
+	e.g. Laptop, Two screens	例: ノート PC、2 画面

@@ -195,9 +195,7 @@ impl App {
                     self.say(t!("The last view cannot be hidden."));
                 }
             }
-            if check(ui, design, self.assets_open, t!("Assets panel"), "", why) {
-                self.assets_open = !self.assets_open;
-            }
+            self.dock_menu(ui);
             if check(ui, true, self.show_guides, t!("Guides (cut lines, fold lines, glue flaps)"), "", "") {
                 self.show_guides = !self.show_guides;
                 (self.art_dirty, self.back_dirty) = (true, true);

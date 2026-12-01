@@ -454,7 +454,8 @@ impl App {
 
     /// 右の端の、エージェントの欄。
     pub(super) fn agent_panel(&mut self, ui: &mut egui::Ui) {
-        if !self.agent.open {
+        // デザインの工程では、パネルの組み替えの「エージェント」として描く（dock.rs）。
+        if !self.agent.open || self.workspace == super::Workspace::Design {
             return;
         }
         egui::Panel::right("agent").resizable(true).default_size(340.0).size_range(280.0..=560.0).frame(super::theme::side_frame()).show(ui, |ui| {
@@ -462,7 +463,7 @@ impl App {
         });
     }
 
-    fn agent_body(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn agent_body(&mut self, ui: &mut egui::Ui) {
         let busy = self.agent.job.is_some();
         // つなぎ先とモデル。
         ui.horizontal(|ui| {
