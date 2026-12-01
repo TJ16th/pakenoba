@@ -56,6 +56,13 @@ pub(super) fn layout(rect: Rect, shown: Shown) -> [Option<Rect>; 3] {
 
 /// 画像を、画面に出せる形にする。大きすぎるときは、間引いて収める。
 pub(super) fn texture(ctx: &egui::Context, name: &str, w: usize, h: usize, rgba: &[u8]) -> egui::TextureHandle {
+    // 展開図の絵は、色覚の見え方の模擬をかけて出す（立体は描くときにかける）。
+    let vision = crate::vision::current();
+    if vision != crate::vision::Vision::Normal && name.starts_with("sheet-") {
+        let mut seen = rgba.to_vec();
+        vision.apply_rgba(&mut seen);
+        return texture(ctx, &format!("seen-{name}"), w, h, &seen);
+    }
     let limit = ctx.input(|i| i.max_texture_side).max(256);
     let step = w.max(h).div_ceil(limit).max(1);
     let image = if step == 1 {
@@ -117,6 +124,25 @@ impl App {
             // 照明は、光の当て方を選ぶメニュー。見え方とは別のものなので、別の座布団にする。
             cushion(ui, |ui| {
                 ui.menu_button(format!("{} ▾", t!("Lighting")), |ui| self.lighting_menu(ui)).response.on_hover_text(t!("Choose the environment that lights the box, and turn it"));
+            });
+            // 色覚の見え方の模擬。模擬しているときは、名前を橙で出す（そのままの色ではないと分かるように）。
+            cushion(ui, |ui| {
+                let vision = crate::vision::current();
+                let text = if vision == crate::vision::Vision::Normal {
+                    egui::RichText::new(format!("{} ▾", t!("Color vision")))
+                } else {
+                    egui::RichText::new(format!("◐ {} ▾", vision.short())).color(super::theme::WARN)
+                };
+                ui.menu_button(text, |ui| {
+                    for v in crate::vision::Vision::ALL {
+                        if ui.selectable_label(vision == v, v.name()).clicked() {
+                            crate::vision::set(v);
+                            ui.close();
+                        }
+                    }
+                })
+                .response
+                .on_hover_text(t!("Check the box and net as people with different color vision see them. Exported files keep their real colors"));
             });
             cushion(ui, |ui| {
                 if cushion_icon(ui, super::icons::draw_snap).on_hover_text(format!("{}\n{}", t!("Snap"), t!("Turn to the nearest straight-on view (front, side, top...)"))).clicked() {
@@ -898,6 +924,15 @@ impl App {
         if let Some(texture) = texture {
             let uv = if back { Rect::from_min_max(pos2(1.0, 0.0), pos2(0.0, 1.0)) } else { Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)) };
             painter.with_clip_rect(area.intersect(rect)).image(texture.id(), image, uv, Color32::WHITE);
+        }
+        // 色覚の見え方を模擬しているときは、左上に知らせる。
+        let vision = crate::vision::current();
+        if vision != crate::vision::Vision::Normal {
+            let galley = painter.layout_no_wrap(format!("◐ {}", vision.name()), egui::FontId::proportional(12.0), super::theme::WARN);
+            let shown = area.intersect(rect);
+            let at = pos2(shown.left() + 10.0, shown.bottom() - galley.size().y - 10.0);
+            painter.rect_filled(Rect::from_min_size(at - vec2(4.0, 2.0), galley.size() + vec2(8.0, 4.0)), 4.0, Color32::from_black_alpha(160));
+            painter.galley(at, galley, super::theme::WARN);
         }
         // 大きさと回転のつまみ（動かしたあとの場所で）。
         if let Some(i) = self.knob_target(back) {

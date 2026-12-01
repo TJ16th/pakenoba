@@ -1884,3 +1884,31 @@ blend	Color	カラー
 	x-height {mm} mm	x ハイト {mm} mm
 	{pt} pt	{pt} ポイント
 	{pt} pt (JIS)	{pt} ポイント（JIS）
+	"vision" is one of: {}	"vision" は次のどれかです: {}
+	"{name}": the contrast between the text and its background is {as_is:.1}:1, below {MIN_CONTRAST:.0}:1 even as is	「{name}」: 文字と地のコントラストが {as_is}:1 で、そのままの見え方でも {MIN_CONTRAST}:1 より低い
+	"{name}": the contrast drops to {low:.1}:1 in the {view} view ({as_is:.1}:1 as is)	「{name}」: {view}の見え方で、コントラストが {low}:1 に下がります（そのままでは {as_is}:1）
+	"{name}": the text and its background look alike in the {view} view (ΔE {d:.0}; {hue_only:.0} as is)	「{name}」: {view}の見え方で、文字と地の色が近くなります（ΔE {d}。そのままでは {hue_only}）
+	As is	そのまま
+	As is (common color vision)	そのまま（一般の色覚）
+	Check the box and net as people with different color vision see them. Exported files keep their real colors	箱と展開図を、色覚の違う人の見え方で確かめます。書き出すファイルの色は変わりません
+	Check the colors	色を確かめる
+	Clear	消す
+	Color vision	色の見え方
+	D type	D 型
+	D type (deutan): red and green look alike	D 型（2 型）: 赤と緑が似て見える
+	Grayscale	白黒
+	Grayscale (lightness only)	白黒（明るさだけ）
+	Measures the contrast of text against its background, and how far apart the variants' colors stay, in each color vision	文字と地のコントラストと、バリエーション同士の色の離れ具合を、見え方ごとに測ります
+	P type	P 型
+	P type (protan): red looks dark, red and green look alike	P 型（1 型）: 赤が暗く、赤と緑が似て見える
+	Save the color vision check	色の見え方の確かめを保存
+	Select this layer	このレイヤーを選ぶ
+	Shows the box as it is and as people with P, D and T type color vision and in grayscale see it, side by side, and checks text contrast and how far apart the variants' colors stay.	箱を、そのまま、P 型・D 型・T 型の色覚の見え方、白黒で並べます。文字と地のコントラストと、バリエーション同士の色の離れ具合も確かめます。
+	Simulates how the package looks to people with different color vision (Machado 2009). It is a guide; real color vision differs from person to person.	色覚の違う人の見え方を模擬します（Machado 2009）。目安で、実際の見え方は人によって違います。
+	T type	T 型
+	T type (tritan): blue and green, yellow and white look alike	T 型（3 型）: 青と緑、黄と白が似て見える
+	The variants "{x}" and "{y}" differ mainly by color (ΔE {d:.0}), and look alike in: {list}. Add a word, a pattern or a mark that tells them apart	バリエーション「{x}」と「{y}」は主に色で分けています（ΔE {d}）が、次の見え方では似て見えます: {list}。見分けられる言葉、柄、印を足してください
+	The views are simulated with Machado et al. (2009) and are a guide only; real color vision differs from person to person. Do not tell things apart by color alone: add words, shapes or patterns.	見え方は Machado ほか（2009）の方法で模擬した目安です。実際の見え方は人によって違います。色だけで見分けさせず、言葉、形、柄を添えてください。
+	color-vision	色の見え方
+	Color vision check	色の見え方の確かめ
+	PNG · P, D, T types and grayscale	PNG · P 型、D 型、T 型、白黒

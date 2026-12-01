@@ -493,14 +493,41 @@ impl App {
                     Some(3840) => 1,
                     Some(_) => return Err(t!("\"width\" is 1920 or 3840").to_owned()),
                 };
+                let vision = super::colorcheck::parse_vision(args.get("vision"))?;
                 let kept = self.output.clone();
                 (self.output.shot_size, self.output.compare_3d, self.output.compare_marks) = (size, false, args.get("marks").and_then(Value::as_bool).unwrap_or(true));
+                self.output.compare_vision = vision;
                 let made = self.compare_image(&eframe::egui::Context::default());
                 self.output = kept;
                 let (w, h, rgba) = made?;
                 let bytes = super::outputs::png_bytes(w as u32, h as u32, &rgba)?;
                 std::fs::write(&path, bytes).map_err(|e| t!("Could not save: {e}"))?;
                 Ok(json!({ "path": path.display().to_string(), "width": w, "height": h, "variants": self.variants.list.len() }))
+            }
+            "export.color_vision" => {
+                let path = self.checked_path(args, true)?;
+                let size = match args.get("width").and_then(Value::as_u64) {
+                    None | Some(1920) => 0,
+                    Some(3840) => 1,
+                    Some(_) => return Err(t!("\"width\" is 1920 or 3840").to_owned()),
+                };
+                let kept = self.output.clone();
+                (self.output.shot_size, self.output.compare_3d) = (size, false);
+                let made = self.vision_image(&eframe::egui::Context::default());
+                self.output = kept;
+                let (w, h, rgba) = made?;
+                let bytes = super::outputs::png_bytes(w as u32, h as u32, &rgba)?;
+                std::fs::write(&path, bytes).map_err(|e| t!("Could not save: {e}"))?;
+                Ok(json!({ "path": path.display().to_string(), "width": w, "height": h }))
+            }
+            "check.color_vision" => {
+                let findings = self.color_findings();
+                let list: Vec<Value> = findings
+                    .iter()
+                    .map(|f| json!({ "level": match f.level { super::infocheck::Level::Problem => "problem", super::infocheck::Level::Caution => "caution" }, "text": f.text, "id": f.block.and_then(|i| self.decals.get(i)).map(|d| d.layer.id) }))
+                    .collect();
+                self.color_check = Some(findings);
+                Ok(json!({ "min_contrast": super::colorcheck::MIN_CONTRAST, "findings": list }))
             }
             "series.get" => Ok(match &self.series {
                 None => Value::Null,

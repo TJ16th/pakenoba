@@ -25,6 +25,7 @@ mod sharp;
 mod variants;
 mod info;
 mod infocheck;
+mod colorcheck;
 mod aigen;
 mod imagegen;
 mod steps;
@@ -702,6 +703,8 @@ struct App {
     last_layout: Option<(PathBuf, aigen::LayoutSpec)>,
     /// 画像の生成（GPT Image）の窓と、動いている依頼。
     imagegen: imagegen::ImageGen,
+    /// 色の見分けにくさの検査の結果（出力の「色の見え方」の欄）。
+    color_check: Option<Vec<infocheck::Finding>>,
     /// 見本パックを取ってきている途中（終わると、中身か失敗の知らせが届く）。
     pack_job: Option<std::sync::mpsc::Receiver<Result<Vec<u8>, String>>>,
     /// 外のアプリで開いている素材と、最後に見た時刻。
@@ -762,6 +765,8 @@ struct App {
     series_edit: Option<pakenoba_core::info::InfoData>,
     /// いまの裏の画像に、柄が描いてあるか。
     back_has_decals: bool,
+    /// 展開図の絵を作ったときの、色覚の見え方の模擬。変わったら作り直す。
+    vision_seen: crate::vision::Vision,
     fold: f32,
     /// アニメーションの行き先（0 か 1）。
     animate_to: Option<f32>,
@@ -913,6 +918,7 @@ impl App {
             last_view: None,
             last_layout: None,
             imagegen: imagegen::ImageGen::default(),
+            color_check: None,
             pack_job: None,
             fonts: Default::default(),
             text_style: typing::default_style(),
@@ -942,6 +948,7 @@ impl App {
             series_move: Vec::new(),
             series_edit: None,
             back_has_decals: false,
+            vision_seen: Default::default(),
             fold: initial.fold.clamp(0.0, 1.0),
             animate_to: None,
             view_to: None,
@@ -1436,6 +1443,13 @@ impl App {
                 (base, Marks { selected: &chosen, hover: None })
             }
         };
+        // 色覚の見え方を変えたら、展開図の絵を出し直す（細かい絵も描き直す）。
+        let vision = crate::vision::current();
+        if self.vision_seen != vision {
+            self.vision_seen = vision;
+            (self.front_tex_dirty, self.back_tex_dirty) = (true, true);
+            self.sharp.changed();
+        }
         if self.art_dirty {
             let (w, h) = (self.sheet.w, self.sheet.h);
             let (mut flat, solid) = compose_split(&self.sheet, false, self.custom[0].as_deref(), self.show_guides, |art| paint(&self.surface, &self.template, decals, marks, false, Canvas::screen(w, h, art)));

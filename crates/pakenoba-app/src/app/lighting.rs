@@ -39,7 +39,7 @@ impl App {
         let l = &self.settings.lighting;
         let t = &self.template;
         let (yaw, pitch) = if l.fixed_to_box { (0.0, 0.0) } else { (yaw, pitch) };
-        Look { material: self.material, turn: yaw + l.turn.to_radians(), tilt: pitch, exposure: 2f32.powf(l.exposure), sheet: [t.max[0] - t.min[0], t.max[1] - t.min[1]] }
+        Look { material: self.material, turn: yaw + l.turn.to_radians(), tilt: pitch, exposure: 2f32.powf(l.exposure), sheet: [t.max[0] - t.min[0], t.max[1] - t.min[1]], vision: crate::vision::current() }
     }
 
     /// 選んだ景色を用意し、できていたら GPU へ送る。描く前に毎回呼ぶ。

@@ -221,6 +221,17 @@ impl App {
                 self.fit_view();
             }
             ui.separator();
+            ui.menu_button(t!("Color vision"), |ui| {
+                for vision in crate::vision::Vision::ALL {
+                    if check(ui, true, crate::vision::current() == vision, vision.name(), "", "") {
+                        crate::vision::set(vision);
+                    }
+                }
+                ui.separator();
+                ui.weak(t!("Simulates how the package looks to people with different color vision (Machado 2009). It is a guide; real color vision differs from person to person."));
+            })
+            .response
+            .on_hover_text(t!("Check the box and net as people with different color vision see them. Exported files keep their real colors"));
             ui.menu_button(t!("Interface size"), |ui| {
                 for scale in super::settings::UI_SCALES {
                     if check(ui, true, self.settings.ui_scale == scale, &format!("{scale}%"), "", "") {

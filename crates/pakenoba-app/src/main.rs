@@ -26,6 +26,7 @@ mod text;
 mod infoblock;
 mod proof;
 mod vector;
+mod vision;
 
 use std::process::ExitCode;
 

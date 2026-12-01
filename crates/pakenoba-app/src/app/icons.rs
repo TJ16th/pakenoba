@@ -304,6 +304,12 @@ pub(super) fn draw_output(painter: &egui::Painter, c: Pos2, index: usize, stroke
             painter.rect_stroke(Rect::from_min_max(p(-6.0, -7.0), p(6.0, 7.0)), 1.0, stroke, StrokeKind::Middle);
             painter.add(Shape::line(vec![p(-3.0, 0.0), p(-0.5, 2.5), p(3.5, -2.5)], stroke));
         }
+        // 色の見え方: 目と、半分を塗った丸。
+        11 => {
+            painter.add(Shape::closed_line((0..=16).map(|i| { let a = std::f32::consts::PI * i as f32 / 16.0; p(-7.5 * a.cos(), -4.5 * a.sin()) }).chain((1..16).map(|i| { let a = std::f32::consts::PI * i as f32 / 16.0; p(7.5 * a.cos(), 4.5 * a.sin()) })).collect(), stroke));
+            painter.circle_stroke(c, 2.6, stroke);
+            painter.add(Shape::convex_polygon((0..=12).map(|i| { let a = std::f32::consts::PI * (0.5 + i as f32 / 12.0); p(2.6 * a.cos(), 2.6 * a.sin()) }).collect(), stroke.color, Stroke::NONE));
+        }
         // 入稿用 PDF: 角を折った紙。
         6 => {
             painter.add(Shape::closed_line(vec![p(-5.5, -7.0), p(2.5, -7.0), p(5.5, -4.0), p(5.5, 7.0), p(-5.5, 7.0)], stroke));

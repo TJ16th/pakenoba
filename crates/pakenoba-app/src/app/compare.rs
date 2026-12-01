@@ -84,7 +84,7 @@ impl App {
     }
 
     /// バリエーションの展開図（外側）の絵。表示枠は、そのバリエーションの値で組む。
-    fn view_sheet(&mut self, view: &VariantView) -> Vec<u8> {
+    pub(super) fn view_sheet(&mut self, view: &VariantView) -> Vec<u8> {
         let kept = std::mem::replace(&mut self.decals, view.decals.clone());
         let kept_info = std::mem::replace(&mut self.info, view.info.clone());
         let kept_finishes = std::mem::replace(&mut self.finishes, view.finishes.clone());
@@ -101,7 +101,7 @@ impl App {
     /// 展開図を、ページの `at`（左上）から、`room`（幅と高さ）に収めて描き、切り線と折り線、違いの印を重ねる。
     /// 描いた大きさ（mm）を返す。
     #[allow(clippy::too_many_arguments)]
-    fn draw_sheet(&self, page: &mut Page, fonts: &mut crate::text::Fonts, art: &[u8], view: &VariantView, at: [f32; 2], room: [f32; 2], marks: bool) -> [f32; 2] {
+    pub(super) fn draw_sheet(&self, page: &mut Page, fonts: &mut crate::text::Fonts, art: &[u8], view: &VariantView, at: [f32; 2], room: [f32; 2], marks: bool) -> [f32; 2] {
         let t = &self.template;
         let size = [t.max[0] - t.min[0], t.max[1] - t.min[1]];
         let s = (room[0] / size[0]).min(room[1] / size[1]);
@@ -202,10 +202,16 @@ impl App {
             }
             self.refresh_info();
         }
-        let sheets: Vec<Option<Vec<u8>>> = if self.output.compare_3d { vec![None; n] } else { views.iter().map(|v| Some(self.view_sheet(v))).collect() };
+        let mut sheets: Vec<Option<Vec<u8>>> = if self.output.compare_3d { vec![None; n] } else { views.iter().map(|v| Some(self.view_sheet(v))).collect() };
+        // 色覚の見え方で描くときは、描いた絵の色を移す。
+        let vision = self.output.compare_vision;
+        for art in shots.iter_mut().chain(sheets.iter_mut()).flatten() {
+            vision.apply_rgba(art);
+        }
         let mut fonts = std::mem::take(&mut self.fonts);
         let mut page = Page::new([unit_w, height], ppm, &mut fonts);
-        page.text(&mut fonts, &self.project_name(), 6.0, [pad, 4.0], 0.0, TextAlign::Left, INK);
+        let title = if vision == crate::vision::Vision::Normal { self.project_name() } else { format!("{} — {}", self.project_name(), vision.name()) };
+        page.text(&mut fonts, &title, 6.0, [pad, 4.0], 0.0, TextAlign::Left, INK);
         let date = chrono::Local::now().format("%Y-%m-%d").to_string();
         let right = page.measure(&mut fonts, &date, 3.5, 0.0)[0];
         page.text(&mut fonts, &date, 3.5, [unit_w - pad - right, 6.0], 0.0, TextAlign::Left, MUTED);

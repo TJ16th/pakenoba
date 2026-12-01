@@ -20,16 +20,18 @@ use pakenoba_core::template::bounding_sphere;
 
 use super::{App, Shown};
 use crate::art::{compose, mirror, mirror_gray, sheet_lines};
-use crate::gpu::BoxRenderer;
+use crate::gpu::{BoxRenderer, Look};
 use crate::paint::{Canvas, Marks, paint};
 use crate::print::{Paper, PrintSettings, ReadyColor, ReadySide, SheetPrint, print_pdf, print_ready_pdf, tile};
 
 /// 出力の種類（左の一覧の順）。
-pub(super) const OUTPUTS: [(&str, bool); 11] = [("Dieline (PSD)", true), ("16:9 image (for slides)", true), ("Box-opening video", true), ("Store shelf picture", false), ("Full-size dieline (printed on A4 or A3 sheets)", true), ("Peek-in view (webcam)", true), ("Print-ready PDF (full size, with finish plates)", true), ("Images for generative AI (ControlNet, Firefly)", true), ("3D model (GLB, OBJ)", true), ("Variants side by side", true), ("Proof sheets (PDF)", true)];
+pub(super) const OUTPUTS: [(&str, bool); 12] = [("Dieline (PSD)", true), ("16:9 image (for slides)", true), ("Box-opening video", true), ("Store shelf picture", false), ("Full-size dieline (printed on A4 or A3 sheets)", true), ("Peek-in view (webcam)", true), ("Print-ready PDF (full size, with finish plates)", true), ("Images for generative AI (ControlNet, Firefly)", true), ("3D model (GLB, OBJ)", true), ("Variants side by side", true), ("Proof sheets (PDF)", true), ("Color vision check", true)];
 /// バリエーションを並べた絵の出力の番号。
 pub(super) const COMPARE_OUTPUT: usize = 9;
 /// 校正紙の出力の番号。
 pub(super) const PROOF_OUTPUT: usize = 10;
+/// 色覚の見え方を並べる出力の番号。
+pub(super) const VISION_OUTPUT: usize = 11;
 /// 入稿用の PDF の出力の番号。
 pub(super) const READY_OUTPUT: usize = 6;
 /// 生成AI用の画像の出力の番号。
@@ -75,6 +77,8 @@ pub(super) struct OutputSettings {
     pub compare_marks: bool,
     /// 校正紙の紙（横長に使う）。
     pub proof_paper: Paper,
+    /// バリエーションを並べた絵を、この色覚の見え方で描く。
+    pub compare_vision: crate::vision::Vision,
 }
 
 /// 入稿用の PDF の絵の色の選び方。
@@ -118,7 +122,7 @@ impl ReadyColorChoice {
 
 impl Default for OutputSettings {
     fn default() -> Self {
-        OutputSettings { shot_size: 0, background: 0, movie_size: 0, movie_seconds: 3.0, movie_turn: true, print: PrintSettings::default(), dpi: 350, bleed: 3.0, view_size: 0, even_faces: true, color: ReadyColorChoice::Rgb, assembled: false, all_variants: false, compare_3d: true, compare_marks: true, proof_paper: Paper::A4 }
+        OutputSettings { shot_size: 0, background: 0, movie_size: 0, movie_seconds: 3.0, movie_turn: true, print: PrintSettings::default(), dpi: 350, bleed: 3.0, view_size: 0, even_faces: true, color: ReadyColorChoice::Rgb, assembled: false, all_variants: false, compare_3d: true, compare_marks: true, proof_paper: Paper::A4, compare_vision: crate::vision::Vision::Normal }
     }
 }
 
@@ -238,7 +242,8 @@ impl App {
         let (view_aspect, zoom) = if frame { (aspect, 1.25) } else { (self.solid_aspect, self.zoom) };
         let view_proj = camera(&fit, aspect, view_aspect, yaw, self.pitch, zoom, self.ortho);
         let holes = self.holes();
-        let look = self.look(yaw, self.pitch);
+        // 書き出す絵は、画面の見え方の模擬にかかわらず、そのままの色で描く。
+        let look = Look { vision: crate::vision::Vision::Normal, ..self.look(yaw, self.pitch) };
         self.renderer.get_or_insert_with(|| BoxRenderer::new(rs)).capture(rs, size, &mesh, view_proj, &look, holes, background)
     }
 
@@ -920,8 +925,28 @@ impl App {
                             ui.checkbox(&mut self.output.compare_marks, t!("Red frames on what differs")).on_hover_text(t!("Layers shown, hidden or replaced only in that variant"));
                         });
                     });
+                    form_row(ui, t!("Color vision"), |ui| {
+                        egui::ComboBox::from_id_salt("compare-vision").selected_text(self.output.compare_vision.short()).show_ui(ui, |ui| {
+                            for v in crate::vision::Vision::ALL {
+                                ui.selectable_value(&mut self.output.compare_vision, v, v.name());
+                            }
+                        });
+                    });
                 });
                 self.compare_info(ui);
+            }
+            VISION_OUTPUT => {
+                ui.label(t!("Shows the box as it is and as people with P, D and T type color vision and in grayscale see it, side by side, and checks text contrast and how far apart the variants' colors stay."));
+                settings_section(ui, |ui| {
+                    form_row(ui, t!("Draw as"), |ui| {
+                        super::kit::segmented(ui, &mut self.output.compare_3d, &[(true, t!("Box"), t!("The box from the current viewing angle")), (false, t!("Dieline"), t!("The outside of the dieline, flat"))]);
+                    });
+                    form_row(ui, t!("Width"), |ui| {
+                        super::kit::segmented(ui, &mut self.output.shot_size, &[(0, "1920 px", ""), (1, "3840 px", "")]);
+                    });
+                });
+                ui.add_space(6.0);
+                self.color_findings_ui(ui);
             }
             PROOF_OUTPUT => {
                 ui.label(t!("Makes one landscape page per variant: the dieline with what differs marked in red, the product information, the list of changes and boxes to sign. Print it, or send it for checking."));
@@ -1028,6 +1053,11 @@ impl App {
                     self.export_compare(&ctx);
                 }
             }
+            VISION_OUTPUT => {
+                if primary(ui, t!("Save image…")).clicked() {
+                    self.export_vision(&ctx);
+                }
+            }
             PROOF_OUTPUT => {
                 if primary(ui, t!("Save the proof sheets as PDF…")).clicked() {
                     self.export_proof();
@@ -1110,7 +1140,7 @@ impl App {
 
 
 /// 出力の一覧と見出しに出す、短い名前と、形式の 1 行（`OUTPUTS` と同じ並び）。
-pub(super) const OUTPUT_NAMES: [(&str, &str); 11] = [
+pub(super) const OUTPUT_NAMES: [(&str, &str); 12] = [
     ("Dieline", "PSD · with layers"),
     ("16:9 image", "PNG · for slides"),
     ("Box-opening video", "GIF"),
@@ -1122,12 +1152,13 @@ pub(super) const OUTPUT_NAMES: [(&str, &str); 11] = [
     ("3D model", "GLB, OBJ"),
     ("Variants side by side", "PNG · all in one picture"),
     ("Proof sheets", "PDF · for checking and sign-off"),
+    ("Color vision", "PNG · P, D, T types and grayscale"),
 ];
 
 /// 左の一覧の、まとまりと、そこに入る出力の番号。
 pub(super) const OUTPUT_GROUPS: [(&str, &[usize]); 4] = [
     ("Show", &[1, 2, 3, super::peek::PEEK_OUTPUT]),
-    ("Check", &[COMPARE_OUTPUT, PROOF_OUTPUT]),
+    ("Check", &[COMPARE_OUTPUT, PROOF_OUTPUT, VISION_OUTPUT]),
     ("Make and hand to print", &[0, 4, READY_OUTPUT]),
     ("To other apps", &[VIEW_OUTPUT, MODEL_OUTPUT]),
 ];

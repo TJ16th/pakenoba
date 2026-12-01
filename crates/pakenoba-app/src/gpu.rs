@@ -43,6 +43,8 @@ struct Globals {
     sheet: vec4<f32>,
     // 箔の種類ごとの、映り込みの色（線形）と粗さ。並びは Foil::ALL と同じ。
     foils: array<vec4<f32>, 8>,
+    // 色覚の見え方の模擬（線形の RGB に掛ける行列の行。w は使わない）。
+    vision: array<vec4<f32>, 3>,
 };
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(1) @binding(0) var art: texture_2d<f32>;
@@ -362,7 +364,9 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         color = mix(color, metal, foil.r);
     }
     color = color * globals.env.z;
-    return vec4<f32>(to_srgb(clamp(neutral(color), vec3<f32>(0.0), vec3<f32>(1.0))), 1.0);
+    let toned = clamp(neutral(color), vec3<f32>(0.0), vec3<f32>(1.0));
+    let seen = vec3<f32>(dot(globals.vision[0].xyz, toned), dot(globals.vision[1].xyz, toned), dot(globals.vision[2].xyz, toned));
+    return vec4<f32>(to_srgb(clamp(seen, vec3<f32>(0.0), vec3<f32>(1.0))), 1.0);
 }
 "#;
 
@@ -381,6 +385,7 @@ struct Globals {
     grain: [f32; 4],
     sheet: [f32; 4],
     foils: [[f32; 4]; 8],
+    vision: [[f32; 4]; 3],
 }
 
 /// 箱の見た目のうち、視点のほかに描くたびに渡すもの。
@@ -395,6 +400,8 @@ pub struct Look {
     pub exposure: f32,
     /// 展開図の大きさ（mm）。紙のきめの大きさを mm で合わせるため。
     pub sheet: [f32; 2],
+    /// 色覚の見え方の模擬。
+    pub vision: crate::vision::Vision,
 }
 
 fn linear(srgb: [u8; 3]) -> [f32; 3] {
@@ -794,6 +801,7 @@ impl BoxRenderer {
             grain,
             sheet: [look.sheet[0].max(1.0), look.sheet[1].max(1.0), flute[0], flute[1]],
             foils: foil_values(),
+            vision: look.vision.matrix().map(|r| [r[0], r[1], r[2], 0.0]),
         }
     }
 
