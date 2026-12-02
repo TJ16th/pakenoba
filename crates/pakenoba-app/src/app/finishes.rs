@@ -11,6 +11,8 @@ use pakenoba_core::material::{EMBOSS_EDGE, EMBOSS_HEIGHT, Finish, FinishKind, Fo
 use pakenoba_core::project::{Blend, Layer};
 use serde_json::{Value, json};
 
+use std::sync::Arc;
+
 use super::App;
 use crate::paint::{Canvas, Marks, is_artwork, paint};
 
@@ -153,7 +155,31 @@ impl App {
     ///
     /// 1 枚目: R が箔の量、G が箔の種類、B が箔のうねり、A が浮き出しの高さ（128 が 0、255 が `MAX_RELIEF_MM`、0 がその逆）。
     /// 2 枚目: R が部分 UV ニスの量、G がそのつや消しの度合い（0 がグロス、255 がマット）、B が白版の量、A は使わない。
-    pub(super) fn finish_maps(&self, back: bool) -> Option<[Vec<u8>; 2]> {
+    /// 作った版は、加工とつないだ柄が変わらないかぎり覚えておいて使う（ほかの柄を動かすたびに作り直さない）。
+    pub(super) fn finish_maps(&self, back: bool) -> Option<Arc<[Vec<u8>; 2]>> {
+        type Kept = [Option<(String, Option<Arc<[Vec<u8>; 2]>>)>; 2];
+        static KEPT: std::sync::Mutex<Kept> = std::sync::Mutex::new([None, None]);
+        let (w, h) = (self.sheet.w, self.sheet.h);
+        let t = &self.template;
+        let mut key = format!("{w}x{h}|{:p}|{:?}{:?}{}|{}|", std::rc::Rc::as_ptr(t), t.min, t.max, t.panels.len(), t.panels.iter().map(|p| p.outline.len()).sum::<usize>());
+        for index in 0..self.finishes.len() {
+            let finish = &self.finishes[index];
+            if let Some(link) = self.finish_link(index).filter(|&i| !finish.hidden && self.decals[i].back == back) {
+                key.push_str(&format!("{finish:?}|{}#", crate::paint::item_key(&self.decals[link])));
+            }
+        }
+        let side = usize::from(back);
+        if let Some((kept, maps)) = &KEPT.lock().unwrap_or_else(|e| e.into_inner())[side]
+            && *kept == key
+        {
+            return maps.clone();
+        }
+        let maps = self.make_finish_maps(back).map(Arc::new);
+        KEPT.lock().unwrap_or_else(|e| e.into_inner())[side] = Some((key, maps.clone()));
+        maps
+    }
+
+    fn make_finish_maps(&self, back: bool) -> Option<[Vec<u8>; 2]> {
         let (w, h) = (self.sheet.w, self.sheet.h);
         let mut map: Option<Vec<u8>> = None;
         let mut extra: Option<Vec<u8>> = None;
@@ -318,6 +344,13 @@ impl App {
 
     /// 展開図の表示の絵に、加工の場所を重ねて見せる（箔はその箔の色、部分 UV ニスは薄い水色、白版は白）。
     pub(super) fn overlay_finishes(&self, flat: &mut [u8], maps: &[Vec<u8>; 2]) {
+        overlay_finishes(flat, maps);
+    }
+}
+
+/// 加工の版を、展開図の表示の絵に重ねる（箔の色、ニスと白版の印、浮き出しの明暗）。
+pub(super) fn overlay_finishes(flat: &mut [u8], maps: &[Vec<u8>; 2]) {
+    {
         let [map, extra] = maps;
         for (p, e) in flat.chunks_exact_mut(4).zip(extra.chunks_exact(4)) {
             if e[2] > 0 {
@@ -353,7 +386,9 @@ impl App {
             p[3] = p[3].max(m[0]);
         }
     }
+}
 
+impl App {
     /// 印（id）のない加工に、印を付ける。柄のレイヤーの印と重ならない数にする。
     pub(super) fn ensure_finish_ids(&mut self) {
         let commons = self.variants.common.iter().flatten().map(|d| d.layer.id).chain(self.variants.common_finishes.iter().flatten().map(|f| f.id));

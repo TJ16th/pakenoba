@@ -708,6 +708,8 @@ struct App {
     color_check: Option<Vec<infocheck::Finding>>,
     /// 取ったレイヤー（Ctrl+C）。タブをまたいで使うので、案件ごとには持たない。
     clip: Option<clip::Clip>,
+    /// 「ほかのパッケージへ複製」で選んだタブ（次のフレームのはじめに行う）。
+    duplicate_to: Option<usize>,
     /// 見本パックを取ってきている途中（終わると、中身か失敗の知らせが届く）。
     pack_job: Option<std::sync::mpsc::Receiver<Result<Vec<u8>, String>>>,
     /// 外のアプリで開いている素材と、最後に見た時刻。
@@ -923,6 +925,7 @@ impl App {
             imagegen: imagegen::ImageGen::default(),
             color_check: None,
             clip: None,
+            duplicate_to: None,
             pack_job: None,
             fonts: Default::default(),
             text_style: typing::default_style(),
@@ -1481,7 +1484,7 @@ impl App {
             if let Some(rs) = rs {
                 let renderer = self.renderer.get_or_insert_with(|| BoxRenderer::new(rs));
                 renderer.set_art(rs, false, w, h, solid.as_deref().unwrap_or(&self.front_rgba));
-                renderer.set_finish(rs, false, w, h, foil.as_ref());
+                renderer.set_finish(rs, false, w, h, foil.as_deref());
             }
             profile::lap("c.upload", t);
             self.art_dirty = false;
@@ -1504,7 +1507,7 @@ impl App {
             if let Some(rs) = rs {
                 let renderer = self.renderer.get_or_insert_with(|| BoxRenderer::new(rs));
                 renderer.set_art(rs, true, w, h, solid.as_deref().unwrap_or(&self.back_rgba));
-                renderer.set_finish(rs, true, w, h, foil.as_ref());
+                renderer.set_finish(rs, true, w, h, foil.as_deref());
             }
             self.back_has_decals = decals.iter().any(|decal| decal.back);
             self.back_dirty = false;
@@ -1524,7 +1527,7 @@ impl App {
         }
         // 手を止めたら、細かい絵に描き直す（動かしている間は、軽い細かさのまま）。別のスレッドで描く。
         if self.preview.is_none() && self.sharp.due(ctx) {
-            let job = self.start_sharp(decals, marks);
+            let job = self.start_sharp(decals, marks, ctx.input(|i| i.max_texture_side));
             self.sharp.job = job;
         }
         self.finish_sharp(ctx, rs);
@@ -1837,6 +1840,9 @@ impl App {
         }
 
         let t = std::time::Instant::now();
+        if let Some(tab) = self.duplicate_to.take() {
+            self.duplicate_to_tab(tab);
+        }
         self.layers_frame();
         profile::lap("layers_frame", t);
         // 数値の欄から手を離したら、ひと続きの変更は終わり。

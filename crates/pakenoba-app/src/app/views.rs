@@ -56,16 +56,21 @@ pub(super) fn layout(rect: Rect, shown: Shown) -> [Option<Rect>; 3] {
 
 /// 画像を、画面に出せる形にする。大きすぎるときは、間引いて収める。
 pub(super) fn texture(ctx: &egui::Context, name: &str, w: usize, h: usize, rgba: &[u8]) -> egui::TextureHandle {
-    // 展開図の絵は、色覚の見え方の模擬をかけて出す（立体は描くときにかける）。
-    let vision = crate::vision::current();
+    let limit = ctx.input(|i| i.max_texture_side);
+    let image = color_image(name, w, h, rgba, limit, crate::vision::current());
+    ctx.load_texture(name, image, egui::TextureOptions::LINEAR)
+}
+
+/// 画面に出す絵（大きすぎれば間引く。展開図の絵には、色覚の見え方の模擬をかける）。別のスレッドでも作れる。
+pub(super) fn color_image(name: &str, w: usize, h: usize, rgba: &[u8], limit: usize, vision: crate::vision::Vision) -> egui::ColorImage {
     if vision != crate::vision::Vision::Normal && name.starts_with("sheet-") {
         let mut seen = rgba.to_vec();
         vision.apply_rgba(&mut seen);
-        return texture(ctx, &format!("seen-{name}"), w, h, &seen);
+        return color_image("seen", w, h, &seen, limit, vision);
     }
-    let limit = ctx.input(|i| i.max_texture_side).max(256);
+    let limit = limit.max(256);
     let step = w.max(h).div_ceil(limit).max(1);
-    let image = if step == 1 {
+    if step == 1 {
         egui::ColorImage::from_rgba_unmultiplied([w, h], rgba)
     } else {
         let (sw, sh) = (w / step, h / step);
@@ -77,8 +82,7 @@ pub(super) fn texture(ctx: &egui::Context, name: &str, w: usize, h: usize, rgba:
             }
         }
         egui::ColorImage::from_rgba_unmultiplied([sw, sh], &small)
-    };
-    ctx.load_texture(name, image, egui::TextureOptions::LINEAR)
+    }
 }
 
 /// 見る向きの決まった視点（名前、横の角度、縦の角度。ラジアン）。正面は箱の手前（+Z）の面。

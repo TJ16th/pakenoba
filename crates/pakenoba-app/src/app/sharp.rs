@@ -14,7 +14,7 @@ use eframe::egui_wgpu;
 use pakenoba_core::surface::Surface;
 use pakenoba_core::template::Template;
 
-use super::{App, views};
+use super::App;
 use crate::art::{Frame, compose_split, fit_frame, make_sheet_art_at};
 use crate::gpu::BoxRenderer;
 use crate::paint::{Canvas, Marks, Placed, paint};
@@ -83,10 +83,15 @@ pub(super) struct SharpSide {
     flat: Vec<u8>,
     /// 箱に貼る絵。
     solid: Option<Vec<u8>>,
+    /// 展開図の表示に出す絵（加工の版を重ね、間引きと色覚の模擬をかけたもの）。
+    image: egui::ColorImage,
 }
 
 /// 読み込んだ展開図の絵（元の絵、大きさ、まわりの幅）。
 type BaseCopy = (Arc<Vec<u8>>, [usize; 2], f32);
+
+/// 1 面ぶんの材料（裏か、読み込んだ展開図の絵、加工の版）。
+type SideJob = (bool, Option<BaseCopy>, Option<Arc<[Vec<u8>; 2]>>);
 
 /// 別のスレッドへ渡すもの（描くのに要るものの写し）。
 struct Job {
@@ -95,23 +100,35 @@ struct Job {
     decals: Vec<Placed>,
     selected: Vec<usize>,
     show_guides: bool,
-    sides: Vec<(bool, Option<BaseCopy>)>,
+    sides: Vec<SideJob>,
     frame: Frame,
+    /// 画面の展開図の絵の大きさ（加工の版の大きさ）。
+    sheet_size: [usize; 2],
+    /// 画面に出せる絵の一辺の上限と、色覚の見え方。
+    limit: usize,
+    vision: crate::vision::Vision,
 }
 
 impl Job {
     fn run(self) -> Vec<SharpSide> {
-        let Job { tpl, surface, decals, selected, show_guides, sides, frame } = self;
+        let Job { tpl, surface, decals, selected, show_guides, sides, frame, sheet_size, limit, vision } = self;
         let sheet = make_sheet_art_at(&tpl, frame);
         let marks = Marks { selected: &selected, hover: None };
         sides
             .into_iter()
-            .map(|(back, base)| {
+            .map(|(back, base, maps)| {
                 let custom = base.map(|(source, size, pad)| fit_frame(&source, size, &tpl, pad, frame));
-                let (flat, solid) = compose_split(&sheet, back, custom.as_deref(), show_guides, |art| {
+                let (mut flat, solid) = compose_split(&sheet, back, custom.as_deref(), show_guides, |art| {
                     paint(&surface, &tpl, &decals, marks, back, Canvas { w: frame.w, h: frame.h, rgba: art, wait: false, frame: Some(frame), zone: None, cache: false })
                 });
-                SharpSide { back, frame, flat, solid }
+                // 加工の版を重ね、画面に出す絵まで、ここで作る（画面のスレッドを止めない）。
+                if let Some(maps) = maps {
+                    let [w, h] = sheet_size;
+                    let up = [upsample(&maps[0], w, h, frame.w, frame.h), upsample(&maps[1], w, h, frame.w, frame.h)];
+                    super::finishes::overlay_finishes(&mut flat, &up);
+                }
+                let image = super::views::color_image(if back { "sheet-back" } else { "sheet-front" }, frame.w, frame.h, &flat, limit, vision);
+                SharpSide { back, frame, flat, solid, image }
             })
             .collect()
     }
@@ -119,7 +136,7 @@ impl Job {
 
 impl App {
     /// 細かい絵を、別のスレッドで描き始める。描き終わりの受け口を返す（描かなくてよいときは None）。
-    pub(super) fn start_sharp(&self, decals: &[Placed], marks: Marks) -> Option<Receiver<Vec<SharpSide>>> {
+    pub(super) fn start_sharp(&self, decals: &[Placed], marks: Marks, limit: usize) -> Option<Receiver<Vec<SharpSide>>> {
         let tpl = &self.template;
         let mut ppm = SHARP_PPM;
         let area = (tpl.max[0] - tpl.min[0]) * (tpl.max[1] - tpl.min[1]);
@@ -130,8 +147,19 @@ impl App {
             return None;
         }
         let faces: &[bool] = if self.back_has_decals { &[false, true] } else { &[false] };
-        let sides = faces.iter().map(|&back| (back, self.bases[usize::from(back)].as_ref().map(|base| (base.source.clone(), base.size, base.pad)))).collect();
-        let job = Job { tpl: (**tpl).clone(), surface: self.surface.clone(), decals: decals.to_vec(), selected: marks.selected.to_vec(), show_guides: self.show_guides, sides, frame: Frame::of(tpl, ppm, 0.0) };
+        let sides = faces.iter().map(|&back| (back, self.bases[usize::from(back)].as_ref().map(|base| (base.source.clone(), base.size, base.pad)), self.finish_maps(back))).collect();
+        let job = Job {
+            tpl: (**tpl).clone(),
+            surface: self.surface.clone(),
+            decals: decals.to_vec(),
+            selected: marks.selected.to_vec(),
+            show_guides: self.show_guides,
+            sides,
+            frame: Frame::of(tpl, ppm, 0.0),
+            sheet_size: [self.sheet.w, self.sheet.h],
+            limit,
+            vision: crate::vision::current(),
+        };
         let (tx, rx) = channel();
         let spawned = std::thread::Builder::new().name("sharp-art".into()).spawn(move || {
             let _ = tx.send(job.run());
@@ -142,17 +170,13 @@ impl App {
     /// 描き終わった細かい絵を、立体と展開図の表示に使う。加工の版は、ここで重ねる。
     pub(super) fn finish_sharp(&mut self, ctx: &egui::Context, rs: Option<&egui_wgpu::RenderState>) {
         let Some(sides) = self.sharp.finished(ctx) else { return };
-        for mut side in sides {
+        for side in sides {
             let frame = side.frame;
-            if let Some(maps) = self.finish_maps(side.back) {
-                let maps = maps.map(|map| upsample(&map, self.sheet.w, self.sheet.h, frame.w, frame.h));
-                self.overlay_finishes(&mut side.flat, &maps);
-            }
             if let Some(rs) = rs {
                 let renderer = self.renderer.get_or_insert_with(|| BoxRenderer::new(rs));
                 renderer.set_art(rs, side.back, frame.w, frame.h, side.solid.as_deref().unwrap_or(&side.flat));
             }
-            let texture = Some(views::texture(ctx, if side.back { "sheet-back" } else { "sheet-front" }, frame.w, frame.h, &side.flat));
+            let texture = Some(ctx.load_texture(if side.back { "sheet-back" } else { "sheet-front" }, side.image, egui::TextureOptions::LINEAR));
             if side.back {
                 (self.back_tex, self.back_tex_dirty) = (texture, false);
             } else {

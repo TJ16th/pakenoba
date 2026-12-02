@@ -213,7 +213,8 @@ impl App {
             ui.menu_button(t!("Duplicate to another package"), |ui| {
                 for (i, name) in others {
                     if ui.button(name).clicked() {
-                        self.duplicate_to_tab(i);
+                        // タブを移ると、いま描いている欄の柄の番号が変わるので、次のフレームのはじめに行う。
+                        self.duplicate_to = Some(i);
                         ui.close();
                     }
                 }

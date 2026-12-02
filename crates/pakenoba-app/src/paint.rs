@@ -764,7 +764,7 @@ struct LastKeys {
 static LOWER: std::sync::Mutex<LastKeys> = std::sync::Mutex::new(LastKeys { keys: [Vec::new(), Vec::new()], lower: [None, None] });
 
 /// レイヤーの描き方を決めるものの目印（同じなら、同じ絵になる）。
-fn item_key(p: &Placed) -> String {
+pub(crate) fn item_key(p: &Placed) -> String {
     let l = &p.layer;
     format!(
         "{:?}|{}|{}|{}|{}|{:?}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}",
