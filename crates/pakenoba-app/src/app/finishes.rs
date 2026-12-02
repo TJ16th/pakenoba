@@ -151,14 +151,15 @@ impl App {
         }
     }
 
-    /// 加工の版の絵（`back` が真なら紙の裏）。2 枚 1 組。加工がなければ None。
-    ///
-    /// 1 枚目: R が箔の量、G が箔の種類、B が箔のうねり、A が浮き出しの高さ（128 が 0、255 が `MAX_RELIEF_MM`、0 がその逆）。
-    /// 2 枚目: R が部分 UV ニスの量、G がそのつや消しの度合い（0 がグロス、255 がマット）、B が白版の量、A は使わない。
+    /// 加工の版の絵（表か裏、2 枚 1 組。くわしくは `make_finish_maps`）。
     /// 作った版は、加工とつないだ柄が変わらないかぎり覚えておいて使う（ほかの柄を動かすたびに作り直さない）。
-    pub(super) fn finish_maps(&self, back: bool) -> Option<Arc<[Vec<u8>; 2]>> {
-        type Kept = [Option<(String, Option<Arc<[Vec<u8>; 2]>>)>; 2];
-        static KEPT: std::sync::Mutex<Kept> = std::sync::Mutex::new([None, None]);
+    pub(super) fn finish_maps(&self, back: bool) -> Option<Maps> {
+        self.finish_maps_live(back, false)
+    }
+
+    /// `live` のとき（柄をドラッグしている間）は待たない。版を作り直す必要があれば、別のスレッドで作り、
+    /// できるまでは前の版を使う（できたら `maps_arrived` が知らせる）。
+    pub(super) fn finish_maps_live(&self, back: bool, live: bool) -> Option<Maps> {
         let (w, h) = (self.sheet.w, self.sheet.h);
         let t = &self.template;
         let mut key = format!("{w}x{h}|{:p}|{:?}{:?}{}|{}|", std::rc::Rc::as_ptr(t), t.min, t.max, t.panels.len(), t.panels.iter().map(|p| p.outline.len()).sum::<usize>());
@@ -169,80 +170,64 @@ impl App {
             }
         }
         let side = usize::from(back);
-        if let Some((kept, maps)) = &KEPT.lock().unwrap_or_else(|e| e.into_inner())[side]
-            && *kept == key
-        {
-            return maps.clone();
+        collect(side);
+        let stale = {
+            let kept = lock(&KEPT);
+            match &kept[side] {
+                Some((kept, maps)) if *kept == key => return maps.clone(),
+                Some((_, maps)) => maps.clone(),
+                None => None,
+            }
+        };
+        if !live {
+            // 同じ形の版を別のスレッドで作っている途中なら、作り直さずに、できるのを待つ。
+            let waiting = {
+                let mut running = lock(&RUNNING);
+                match running[side].take() {
+                    Some((running_key, rx)) if running_key == key => Some(rx),
+                    other => {
+                        running[side] = other;
+                        None
+                    }
+                }
+            };
+            if let Some(Ok(maps)) = waiting.map(|rx| rx.recv()) {
+                lock(&KEPT)[side] = Some((key, maps.clone()));
+                return maps;
+            }
         }
-        let maps = self.make_finish_maps(back).map(Arc::new);
-        KEPT.lock().unwrap_or_else(|e| e.into_inner())[side] = Some((key, maps.clone()));
+        let items = self.finish_items(back);
+        if live && stale.is_some() {
+            let mut running = lock(&RUNNING);
+            if running[side].is_none() {
+                let (surface, tpl) = (self.surface.clone(), (**t).clone());
+                let (tx, rx) = std::sync::mpsc::channel();
+                let spawned = std::thread::Builder::new().name("finish-maps".into()).spawn(move || {
+                    let _ = tx.send(make_finish_maps(&surface, &tpl, &items, w, h, back).map(Arc::new));
+                });
+                if spawned.is_ok() {
+                    running[side] = Some((key, rx));
+                }
+            }
+            return stale;
+        }
+        let maps = make_finish_maps(&self.surface, t, &items, w, h, back).map(Arc::new);
+        lock(&KEPT)[side] = Some((key, maps.clone()));
         maps
     }
 
-    fn make_finish_maps(&self, back: bool) -> Option<[Vec<u8>; 2]> {
-        let (w, h) = (self.sheet.w, self.sheet.h);
-        let mut map: Option<Vec<u8>> = None;
-        let mut extra: Option<Vec<u8>> = None;
-        let mut relief: Option<Vec<f32>> = None;
+    /// 加工をつないだ柄の形（隠していても、不透明度や描画モードを変えていても、形はそのまま）。
+    fn finish_items(&self, back: bool) -> Vec<(Finish, crate::paint::Placed)> {
+        let mut items = Vec::new();
         for index in 0..self.finishes.len() {
             let finish = &self.finishes[index];
             let Some(link) = self.finish_link(index).filter(|&i| !finish.hidden && self.decals[i].back == back) else { continue };
-            // 柄の形だけを使う。隠していても、不透明度や描画モードを変えていても、形はそのまま。
             let mut shape = self.decals[link].clone();
             // ベクターの色ごと・パスごとの表示（隠した所には加工しない）と、タイルの並びは、形として引き継ぐ。
             shape.layer = Layer { id: shape.layer.id, mask: shape.layer.mask.clone(), opacity: 100, fill: 100, blend: Blend::Normal, vector: shape.layer.vector.clone(), tile: shape.layer.tile, ..Layer::default() };
-            let mut layer = vec![0u8; w * h * 4];
-            paint(&self.surface, &self.template, std::slice::from_ref(&shape), Marks::default(), back, Canvas::screen(w, h, &mut layer));
-            let map = map.get_or_insert_with(|| [0u8, 0, 0, 128].repeat(w * h));
-            let extra = extra.get_or_insert_with(|| [0u8, 0, 0, 255].repeat(w * h));
-            match finish.kind {
-                FinishKind::SpotUv => {
-                    let rough = if finish.matte { 255 } else { 0 };
-                    for (m, p) in extra.chunks_exact_mut(4).zip(layer.chunks_exact(4)) {
-                        if p[3] > 0 {
-                            m[0] = m[0].max(p[3]);
-                            m[1] = rough;
-                        }
-                    }
-                    continue;
-                }
-                FinishKind::White => {
-                    for (m, p) in extra.chunks_exact_mut(4).zip(layer.chunks_exact(4)) {
-                        m[2] = m[2].max(p[3]);
-                    }
-                    continue;
-                }
-                _ => {}
-            }
-            if finish.kind == FinishKind::Emboss {
-                // 形を、縁の幅だけぼかして坂にし、高さを掛けて足す（重なったエンボスは足し合わせる）。
-                let mut cover: Vec<f32> = layer.chunks_exact(4).map(|p| p[3] as f32 / 255.0).collect();
-                let r = (finish.edge * crate::art::PX_PER_MM * 0.5).round() as usize;
-                soften(&mut cover, w, h, r.max(1));
-                let sign = if finish.deboss { -1.0 } else { 1.0 };
-                let heights = relief.get_or_insert_with(|| vec![0.0f32; w * h]);
-                for (v, c) in heights.iter_mut().zip(&cover) {
-                    *v += sign * finish.height * c;
-                }
-                continue;
-            }
-            let code = foil_code(finish.foil);
-            let wave = (finish.wave.min(100) as u32 * 255 / 100) as u8;
-            for (m, p) in map.chunks_exact_mut(4).zip(layer.chunks_exact(4)) {
-                if p[3] > 0 {
-                    // 上に重ねた加工が勝つ（量は大きいほう）。
-                    m[0] = m[0].max(p[3]);
-                    m[1] = code;
-                    m[2] = wave;
-                }
-            }
+            items.push((finish.clone(), shape));
         }
-        if let (Some(map), Some(relief)) = (&mut map, &relief) {
-            for (m, v) in map.chunks_exact_mut(4).zip(relief) {
-                m[3] = (128.0 + v / MAX_RELIEF_MM * 127.0).round().clamp(0.0, 255.0) as u8;
-            }
-        }
-        Some([map?, extra?])
+        items
     }
 
     /// 書き出しに入れる、加工の版（同じ名前の版は 1 枚にまとめる）。版の形はぼかさない（縁の坂は、印刷所の型が作る）。
@@ -666,4 +651,106 @@ impl App {
             }
         }
     }
+}
+
+/// 加工の版の絵（`back` が真なら紙の裏）。2 枚 1 組。加工がなければ None。
+///
+/// 1 枚目: R が箔の量、G が箔の種類、B が箔のうねり、A が浮き出しの高さ（128 が 0、255 が `MAX_RELIEF_MM`、0 がその逆）。
+/// 2 枚目: R が部分 UV ニスの量、G がそのつや消しの度合い（0 がグロス、255 がマット）、B が白版の量、A は使わない。
+fn make_finish_maps(surface: &pakenoba_core::surface::Surface, tpl: &pakenoba_core::template::Template, items: &[(Finish, crate::paint::Placed)], w: usize, h: usize, back: bool) -> Option<[Vec<u8>; 2]> {
+    let mut map: Option<Vec<u8>> = None;
+    let mut extra: Option<Vec<u8>> = None;
+    let mut relief: Option<Vec<f32>> = None;
+    for (finish, shape) in items {
+        let mut layer = vec![0u8; w * h * 4];
+        paint(surface, tpl, std::slice::from_ref(shape), Marks::default(), back, Canvas::screen(w, h, &mut layer));
+        let map = map.get_or_insert_with(|| [0u8, 0, 0, 128].repeat(w * h));
+        let extra = extra.get_or_insert_with(|| [0u8, 0, 0, 255].repeat(w * h));
+        match finish.kind {
+            FinishKind::SpotUv => {
+                let rough = if finish.matte { 255 } else { 0 };
+                for (m, p) in extra.chunks_exact_mut(4).zip(layer.chunks_exact(4)) {
+                    if p[3] > 0 {
+                        m[0] = m[0].max(p[3]);
+                        m[1] = rough;
+                    }
+                }
+                continue;
+            }
+            FinishKind::White => {
+                for (m, p) in extra.chunks_exact_mut(4).zip(layer.chunks_exact(4)) {
+                    m[2] = m[2].max(p[3]);
+                }
+                continue;
+            }
+            _ => {}
+        }
+        if finish.kind == FinishKind::Emboss {
+            // 形を、縁の幅だけぼかして坂にし、高さを掛けて足す（重なったエンボスは足し合わせる）。
+            let mut cover: Vec<f32> = layer.chunks_exact(4).map(|p| p[3] as f32 / 255.0).collect();
+            let r = (finish.edge * crate::art::PX_PER_MM * 0.5).round() as usize;
+            soften(&mut cover, w, h, r.max(1));
+            let sign = if finish.deboss { -1.0 } else { 1.0 };
+            let heights = relief.get_or_insert_with(|| vec![0.0f32; w * h]);
+            for (v, c) in heights.iter_mut().zip(&cover) {
+                *v += sign * finish.height * c;
+            }
+            continue;
+        }
+        let code = foil_code(finish.foil);
+        let wave = (finish.wave.min(100) as u32 * 255 / 100) as u8;
+        for (m, p) in map.chunks_exact_mut(4).zip(layer.chunks_exact(4)) {
+            if p[3] > 0 {
+                // 上に重ねた加工が勝つ（量は大きいほう）。
+                m[0] = m[0].max(p[3]);
+                m[1] = code;
+                m[2] = wave;
+            }
+        }
+    }
+    if let (Some(map), Some(relief)) = (&mut map, &relief) {
+        for (m, v) in map.chunks_exact_mut(4).zip(relief) {
+            m[3] = (128.0 + v / MAX_RELIEF_MM * 127.0).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    Some([map?, extra?])
+}
+
+type Maps = Arc<[Vec<u8>; 2]>;
+/// 最後に作った版（表と裏）と、その元の形と加工を表す文字列。
+type Kept = [Option<(String, Option<Maps>)>; 2];
+static KEPT: std::sync::Mutex<Kept> = std::sync::Mutex::new([None, None]);
+/// 別のスレッドで作っている版。
+type Running = [Option<(String, std::sync::mpsc::Receiver<Option<Maps>>)>; 2];
+static RUNNING: std::sync::Mutex<Running> = std::sync::Mutex::new([None, None]);
+
+fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// 別のスレッドで作り終えた版を、とっておく。作り終えていたら true。
+fn collect(side: usize) -> bool {
+    let mut running = lock(&RUNNING);
+    let Some((_, rx)) = &running[side] else { return false };
+    match rx.try_recv() {
+        Ok(maps) => {
+            let (key, _) = running[side].take().expect("作っている版");
+            lock(&KEPT)[side] = Some((key, maps));
+            true
+        }
+        Err(std::sync::mpsc::TryRecvError::Empty) => false,
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+            running[side] = None;
+            false
+        }
+    }
+}
+
+/// 別のスレッドで作っていた版ができたか（できたら、表と裏のどちらか）。作っている途中なら、画面を描き直し続けるよう頼む。
+pub(super) fn maps_arrived(ctx: &egui::Context) -> [bool; 2] {
+    let arrived = [collect(0), collect(1)];
+    if lock(&RUNNING).iter().any(Option::is_some) {
+        ctx.request_repaint_after(std::time::Duration::from_millis(30));
+    }
+    arrived
 }

@@ -1464,6 +1464,12 @@ impl App {
             (self.front_tex_dirty, self.back_tex_dirty) = (true, true);
             self.sharp.changed();
         }
+        // 柄をドラッグしている間に別のスレッドで作っていた加工の版ができたら、それで描き直す。
+        let [front_maps, back_maps] = finishes::maps_arrived(ctx);
+        self.art_dirty |= front_maps;
+        self.back_dirty |= back_maps;
+        // ドラッグしている間は、加工の版ができるのを待たない（前の版のまま動かす）。
+        let live = self.grab.is_some() || self.transforming.is_some();
         if self.art_dirty {
             let (w, h) = (self.sheet.w, self.sheet.h);
             let t = std::time::Instant::now();
@@ -1474,7 +1480,7 @@ impl App {
             });
             profile::lap("c.split", t);
             let t = std::time::Instant::now();
-            let foil = self.finish_maps(false);
+            let foil = self.finish_maps_live(false, live);
             if let Some(maps) = &foil {
                 self.overlay_finishes(&mut flat, maps);
             }
@@ -1499,7 +1505,7 @@ impl App {
         if self.back_dirty {
             let (w, h) = (self.sheet.w, self.sheet.h);
             let (mut flat, solid) = compose_split(&self.sheet, true, self.custom[1].as_deref(), self.show_guides, |art| paint(&self.surface, &self.template, decals, marks, true, Canvas::sheet(w, h, art)));
-            let foil = self.finish_maps(true);
+            let foil = self.finish_maps_live(true, live);
             if let Some(maps) = &foil {
                 self.overlay_finishes(&mut flat, maps);
             }
@@ -1527,10 +1533,18 @@ impl App {
         }
         // 手を止めたら、細かい絵に描き直す（動かしている間は、軽い細かさのまま）。別のスレッドで描く。
         if self.preview.is_none() && self.sharp.due(ctx) {
+            let t = std::time::Instant::now();
             let job = self.start_sharp(decals, marks, ctx.input(|i| i.max_texture_side));
             self.sharp.job = job;
+            profile::lap("s.start", t);
         }
         self.finish_sharp(ctx, rs);
+        // 細かい絵は、何回かに分けて GPU へ送る。
+        if let (Some(rs), Some(renderer)) = (rs, self.renderer.as_mut())
+            && renderer.pump(rs)
+        {
+            ctx.request_repaint();
+        }
         profile::lap("r.tex_sharp", t);
     }
 

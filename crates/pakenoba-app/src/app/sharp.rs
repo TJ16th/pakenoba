@@ -147,7 +147,7 @@ impl App {
             return None;
         }
         let faces: &[bool] = if self.back_has_decals { &[false, true] } else { &[false] };
-        let sides = faces.iter().map(|&back| (back, self.bases[usize::from(back)].as_ref().map(|base| (base.source.clone(), base.size, base.pad)), self.finish_maps(back))).collect();
+        let sides = faces.iter().map(|&back| (back, self.bases[usize::from(back)].as_ref().map(|base| (base.source.clone(), base.size, base.pad)), self.finish_maps_live(back, true))).collect();
         let job = Job {
             tpl: (**tpl).clone(),
             surface: self.surface.clone(),
@@ -172,11 +172,16 @@ impl App {
         let Some(sides) = self.sharp.finished(ctx) else { return };
         for side in sides {
             let frame = side.frame;
+            let t = Instant::now();
             if let Some(rs) = rs {
                 let renderer = self.renderer.get_or_insert_with(|| BoxRenderer::new(rs));
-                renderer.set_art(rs, side.back, frame.w, frame.h, side.solid.as_deref().unwrap_or(&side.flat));
+                renderer.set_art_gradual(rs, side.back, frame.w, frame.h, side.solid.unwrap_or(side.flat));
             }
-            let texture = Some(ctx.load_texture(if side.back { "sheet-back" } else { "sheet-front" }, side.image, egui::TextureOptions::LINEAR));
+            crate::app::profile::lap("s.set_art", t);
+            let t = Instant::now();
+            let name = if side.back { "sheet-back" } else { "sheet-front" };
+            let texture = Some(ctx.load_texture(name, side.image, egui::TextureOptions::LINEAR));
+            crate::app::profile::lap("s.load_tex", t);
             if side.back {
                 (self.back_tex, self.back_tex_dirty) = (texture, false);
             } else {

@@ -537,7 +537,22 @@ pub struct BoxRenderer {
     vertex_capacity: usize,
     target: Option<Target>,
     egui_id: Option<egui::TextureId>,
+    /// 少しずつ送っている大きな絵（表と裏）。送り終えたら、その絵に替える。
+    pending: [Option<PendingArt>; 2],
 }
+
+/// 何回かに分けて GPU へ送っている絵。
+struct PendingArt {
+    tex: wgpu::Texture,
+    w: u32,
+    h: u32,
+    rgba: Vec<u8>,
+    /// 次に送る行。
+    row: u32,
+}
+
+/// 1 回（1 フレーム）に送る絵の大きさの目安（バイト）。
+const UPLOAD_BUDGET: usize = 16 << 20;
 
 fn texture(device: &wgpu::Device, label: &str, size: [u32; 2], format: wgpu::TextureFormat, samples: u32, usage: wgpu::TextureUsages) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
@@ -719,6 +734,7 @@ impl BoxRenderer {
             vertex_capacity,
             target: None,
             egui_id: None,
+            pending: [None, None],
         }
     }
 
@@ -853,13 +869,54 @@ impl BoxRenderer {
         if w == 0 || h == 0 || w > max || h > max || rgba.len() != w * h * 4 {
             return;
         }
+        self.pending[usize::from(back)] = None;
         let view = Self::upload(rs, w as u32, h as u32, rgba);
+        self.use_art(rs, back, view);
+    }
+
+    fn use_art(&mut self, rs: &egui_wgpu::RenderState, back: bool, view: wgpu::TextureView) {
         if back {
             self.back = view;
         } else {
             self.front = view;
         }
         self.art_bind = Self::art_bind_group(rs, &self.art_layout, &self.sampler, &[&self.front, &self.back, &self.finish[0], &self.finish[1], &self.extra[0], &self.extra[1]]);
+    }
+
+    /// 大きな絵を、何回かに分けて送る（1 回に `UPLOAD_BUDGET` ほど。続きは `pump` で）。
+    /// 送り終えるまでは、いまの絵のまま描く（画面が一度に長く止まらないように）。
+    pub fn set_art_gradual(&mut self, rs: &egui_wgpu::RenderState, back: bool, w: usize, h: usize, rgba: Vec<u8>) {
+        let max = rs.device.limits().max_texture_dimension_2d as usize;
+        if w == 0 || h == 0 || w > max || h > max || rgba.len() != w * h * 4 {
+            return;
+        }
+        let (w, h) = (w as u32, h as u32);
+        let tex = texture(&rs.device, "box art", [w, h], wgpu::TextureFormat::Rgba8UnormSrgb, 1, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
+        self.pending[usize::from(back)] = Some(PendingArt { tex, w, h, rgba, row: 0 });
+        self.pump(rs);
+    }
+
+    /// 送り終えていない絵があれば、続きを送る。まだ残っていれば true。
+    pub fn pump(&mut self, rs: &egui_wgpu::RenderState) -> bool {
+        for side in 0..2 {
+            let Some(art) = &mut self.pending[side] else { continue };
+            let row_bytes = 4 * art.w as usize;
+            let rows = ((UPLOAD_BUDGET / row_bytes).max(1) as u32).min(art.h - art.row);
+            let start = art.row as usize * row_bytes;
+            rs.queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &art.tex, mip_level: 0, origin: wgpu::Origin3d { x: 0, y: art.row, z: 0 }, aspect: wgpu::TextureAspect::All },
+                &art.rgba[start..start + rows as usize * row_bytes],
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * art.w), rows_per_image: Some(rows) },
+                wgpu::Extent3d { width: art.w, height: rows, depth_or_array_layers: 1 },
+            );
+            art.row += rows;
+            if art.row >= art.h {
+                let art = self.pending[side].take().expect("送っている絵");
+                let view = art.tex.create_view(&wgpu::TextureViewDescriptor::default());
+                self.use_art(rs, side == 1, view);
+            }
+        }
+        self.pending.iter().any(Option::is_some)
     }
 
     fn ensure_target(&mut self, rs: &egui_wgpu::RenderState, size: [u32; 2]) {
