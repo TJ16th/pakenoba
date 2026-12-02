@@ -2013,3 +2013,6 @@ blend	Color	カラー
 	The QR code ({:.1} mm) is wider than the value column ({:.1} mm). Make the block wider or the code smaller.	QR コード（{:.1} mm）が値の列（{:.1} mm）より大きいです。枠を広げるか、コードを小さくしてください。
 	{n} × {n} (version {v})	{n} × {n}（型番 {v}）
 	{n} × {n} dots, one dot ≈ {m:.2} mm	{n} × {n} ドット、1 ドット ≈ {m:.2} mm
+	Could not put the image on the faces	面へ貼れませんでした
+	Could not start the work	作業を始められませんでした
+	Putting the image on the faces…	面へ貼っています…

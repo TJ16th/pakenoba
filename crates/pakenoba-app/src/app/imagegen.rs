@@ -64,9 +64,9 @@ pub(super) struct ImageGen {
     /// いまの候補の入ったフォルダ（layout.json もここ）。
     pub folder: Option<PathBuf>,
     pub candidates: Vec<Candidate>,
-    error: Option<String>,
+    pub(super) error: Option<String>,
     /// 最後に貼った候補。
-    applied: Option<usize>,
+    pub(super) applied: Option<usize>,
     /// 試験で差し替える口。
     pub send: Option<Send>,
 }
@@ -270,13 +270,7 @@ impl App {
     pub(super) fn apply_candidate(&mut self, index: usize) {
         let (Some(folder), Some(candidate)) = (self.imagegen.folder.clone(), self.imagegen.candidates.get(index)) else { return };
         let path = candidate.path.clone();
-        match self.apply_ai_layout(&path, Some(&folder.join("layout.json"))) {
-            Ok(faces) => {
-                self.imagegen.applied = Some(index);
-                self.say(t!("Put image {} on {faces} face(s). Press Ctrl+Z to undo.", index + 1));
-            }
-            Err(e) => self.imagegen.error = Some(e),
-        }
+        self.apply_ai_layout_later(&path, Some(&folder.join("layout.json")), super::aigen::LayoutThen::Candidate(index));
     }
 
     /// 画像の生成の窓。
@@ -486,6 +480,14 @@ mod tests {
         let folder = app.imagegen.folder.clone().unwrap();
         assert!(folder.starts_with(home.join("tea_ai")) && folder.join("candidate-2.png").exists());
         app.apply_candidate(1);
+        // 貼るのは別のスレッドで。終わるまで待つ。
+        let started = Instant::now();
+        while app.layout_job.is_some() {
+            assert!(started.elapsed().as_secs() < 30);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            app.layout_frame(&ctx);
+        }
+        assert_eq!(app.imagegen.error, None);
         assert_eq!(app.imagegen.applied, Some(1));
         let base = app.bases[0].as_ref().expect("展開図の絵になる");
         let frame = crate::art::Frame::of(&app.template, 2.0, 0.0);

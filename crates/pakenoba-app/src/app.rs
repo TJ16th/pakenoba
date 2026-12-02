@@ -710,6 +710,8 @@ struct App {
     clip: Option<clip::Clip>,
     /// 「ほかのパッケージへ複製」で選んだタブ（次のフレームのはじめに行う）。
     duplicate_to: Option<usize>,
+    /// 別のスレッドで、生成した並べ絵を面へ貼っている途中のもの。
+    layout_job: Option<aigen::PendingLayout>,
     /// 見本パックを取ってきている途中（終わると、中身か失敗の知らせが届く）。
     pack_job: Option<std::sync::mpsc::Receiver<Result<Vec<u8>, String>>>,
     /// 外のアプリで開いている素材と、最後に見た時刻。
@@ -926,6 +928,7 @@ impl App {
             color_check: None,
             clip: None,
             duplicate_to: None,
+            layout_job: None,
             pack_job: None,
             fonts: Default::default(),
             text_style: typing::default_style(),
@@ -1468,8 +1471,9 @@ impl App {
         let [front_maps, back_maps] = finishes::maps_arrived(ctx);
         self.art_dirty |= front_maps;
         self.back_dirty |= back_maps;
-        // ドラッグしている間は、加工の版ができるのを待たない（前の版のまま動かす）。
-        let live = self.grab.is_some() || self.transforming.is_some();
+        // 加工の版ができるのを待たない（作り直す間は前の版で描き、できたら描き直す。版を作るのに 200ms ほどかかるので）。
+        // 書き出しなど、待つべきところは `finish_maps` を使う。
+        let live = true;
         if self.art_dirty {
             let (w, h) = (self.sheet.w, self.sheet.h);
             let t = std::time::Instant::now();
@@ -1857,6 +1861,7 @@ impl App {
         if let Some(tab) = self.duplicate_to.take() {
             self.duplicate_to_tab(tab);
         }
+        self.layout_frame(&ui.ctx().clone());
         self.layers_frame();
         profile::lap("layers_frame", t);
         // 数値の欄から手を離したら、ひと続きの変更は終わり。

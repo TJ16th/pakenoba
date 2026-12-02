@@ -216,6 +216,64 @@ impl App {
 
     /// 平らな並べ絵に描いた絵（`image`）を、面へ戻す（紙の表の展開図の絵に重ねる。元に戻せる）。戻した面の数を返す。
     pub(super) fn apply_ai_layout(&mut self, image: &Path, layout: Option<&Path>) -> Result<usize, String> {
+        let work = self.prepare_ai_layout(image, layout)?;
+        let (base, faces) = work()?;
+        self.set_base(0, Some(base), true);
+        Ok(faces)
+    }
+
+    /// `apply_ai_layout` と同じことを、別のスレッドで行う（大きな絵を読み、展開図へ移して PSD にするので、数秒かかる）。
+    /// 終わったら `layout_frame` が貼り、`then` に従って知らせる。
+    pub(super) fn apply_ai_layout_later(&mut self, image: &Path, layout: Option<&Path>, then: LayoutThen) {
+        let work = match self.prepare_ai_layout(image, layout) {
+            Ok(work) => work,
+            Err(e) => return self.layout_failed(then, e),
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        if std::thread::Builder::new().name("ai-layout".into()).spawn(move || drop(tx.send(work()))).is_err() {
+            return self.layout_failed(then, t!("Could not start the work").to_owned());
+        }
+        self.layout_job = Some(PendingLayout { rx, then });
+        self.say(t!("Putting the image on the faces…"));
+    }
+
+    /// 別のスレッドで貼る絵ができていれば、貼って知らせる。毎回の描画で呼ぶ。
+    pub(super) fn layout_frame(&mut self, ctx: &eframe::egui::Context) {
+        let Some(job) = &self.layout_job else { return };
+        let done = match job.rx.try_recv() {
+            Ok(done) => done,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                return;
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(t!("Could not put the image on the faces").to_owned()),
+        };
+        let then = self.layout_job.take().expect("貼る作業").then;
+        match done {
+            Ok((base, faces)) => {
+                self.set_base(0, Some(base), true);
+                match then {
+                    LayoutThen::Say => self.say(t!("Put the image on {faces} face(s). Press Ctrl+Z to undo.")),
+                    LayoutThen::Candidate(index) => {
+                        self.imagegen.applied = Some(index);
+                        self.say(t!("Put image {} on {faces} face(s). Press Ctrl+Z to undo.", index + 1));
+                    }
+                }
+            }
+            Err(e) => self.layout_failed(then, e),
+        }
+    }
+
+    fn layout_failed(&mut self, then: LayoutThen, e: String) {
+        match then {
+            LayoutThen::Say => self.say(e),
+            LayoutThen::Candidate(_) => self.imagegen.error = Some(e),
+        }
+    }
+
+    /// 並べ絵を貼る作業の、画面のスレッドでの下ごしらえ（並びが今の箱と合うかを確かめ、材料を集める）。
+    /// 返すのは、重い作業（絵を読み、面へ移し、PSD にして読み直す）。どのスレッドでも行える。
+    fn prepare_ai_layout(&self, image: &Path, layout: Option<&Path>) -> Result<impl FnOnce() -> LayoutDone + Send + 'static, String> {
         let spec = match layout.map(Path::to_owned).or_else(|| beside(image, "layout.json")) {
             Some(json) => {
                 let text = std::fs::read_to_string(&json).map_err(|e| t!("Could not read {}: {e}", json.display()))?;
@@ -228,28 +286,37 @@ impl App {
         if !same(spec.lo, atlas.lo) || !same(spec.hi, atlas.hi) || !same(spec.min, self.template.min) || !same(spec.max, self.template.max) {
             return Err(t!("The layout does not match the current box (the shape or the dimensions have changed since it was saved).").to_owned());
         }
-        let (iw, ih, rgba) = read_image(image)?;
+        let tpl = (*self.template).clone();
+        let export = self.export_frame();
+        let bleed = self.output.bleed;
+        let base = self.bases[0].clone();
+        let sheet_size = [self.sheet.w, self.sheet.h];
+        let image = image.to_owned();
+        Ok(move || {
+        let (iw, ih, rgba) = read_image(&image)?;
         let (want, got) = (spec.canvas.w as f32 / spec.canvas.h as f32, iw as f32 / ih as f32);
         if (want / got - 1.0).abs() > 0.02 {
             return Err(t!("The image is {iw} x {ih}, but the layout was {} x {}. Use an image with the same width-to-height ratio.", spec.canvas.w, spec.canvas.h));
         }
         // 同じ範囲を、絵の画素の数で。
         let img_frame = Frame { ppm: spec.canvas.ppm * iw as f32 / spec.canvas.w as f32, w: iw, h: ih, ..spec.canvas };
-        let tpl = &self.template;
+        let tpl = &tpl;
         // 生成した絵は、箱全体で 1000〜4000 画素ほど。展開図へは 300 dpi までで貼れば足りる。
-        let export = self.export_frame();
-        let frame = if export.dpi_value() > 300.0 { Frame::dpi(tpl, 300.0, self.output.bleed.max(0.0)) } else { export };
+        let frame = if export.dpi_value() > 300.0 { Frame::dpi(tpl, 300.0, bleed.max(0.0)) } else { export };
         let sheet = make_sheet_art_at(tpl, frame);
-        let zone = (self.output.bleed > 0.0).then(|| bleed_zone(tpl, &sheet, self.output.bleed));
+        let zone = (bleed > 0.0).then(|| bleed_zone(tpl, &sheet, bleed));
         let placed = from_atlas(&rgba, &img_frame, &atlas, tpl, &frame, zone.as_ref());
-        let mut art = self.bases[0].as_ref().map_or_else(|| vec![0u8; frame.w * frame.h * 4], |base| base.fitted(tpl, frame));
+        let mut art = base.as_ref().map_or_else(|| vec![0u8; frame.w * frame.h * 4], |base| base.fitted(tpl, frame));
         alpha_over(&mut art, &placed);
         let guides = t!("{guides} (cut lines, fold lines)", guides = pakenoba_i18n::tr(crate::art::GUIDE_LAYER_PREFIX));
         let psd = build_psd(frame.w, frame.h, frame.dpi_value(), (pakenoba_i18n::tr("Artwork"), art), Vec::new(), (guides, sheet.lines), None)?;
         let stem = image.file_stem().map_or_else(|| t!("Generated").to_owned(), |s| s.to_string_lossy().into_owned());
         let faces = atlas.places.len();
-        self.load_base(&image.with_file_name(t!("{stem} (on the faces).psd")), psd, 0);
-        Ok(faces)
+        let name = t!("{stem} (on the faces).psd");
+        let file = pakenoba_core::project::Asset::new(name.clone(), psd, [0.0, 0.0], super::file::now_local());
+        let base = super::base::BaseArt::read(file, false, sheet_size).map_err(|e| t!("Could not read {name}: {e}"))?;
+        Ok((base, faces))
+        })
     }
 
     /// 斜めの箱の絵を書き出す（生成AI用の画像と同じもの）。指示文の下書きも返す。
@@ -331,12 +398,26 @@ impl App {
                 path
             }
         };
-        match self.apply_ai_layout(&image, None) {
-            Ok(faces) => self.say(t!("Put the image on {faces} face(s). Press Ctrl+Z to undo.")),
-            Err(e) => self.say(e),
-        }
+        self.apply_ai_layout_later(&image, None, LayoutThen::Say);
     }
 }
+
+/// 並べ絵を貼り終えたら、どう知らせるか。
+pub(super) enum LayoutThen {
+    /// 下の帯で知らせる。
+    Say,
+    /// 画像の生成の窓の、候補 `n` を貼った。
+    Candidate(usize),
+}
+
+/// 別のスレッドで並べ絵を貼っている途中のもの。
+pub(super) struct PendingLayout {
+    rx: std::sync::mpsc::Receiver<LayoutDone>,
+    then: LayoutThen,
+}
+
+/// 貼る展開図の絵と、貼った面の数。
+type LayoutDone = Result<(super::base::BaseArt, usize), String>;
 
 /// 並びの上の点が、どれかの面の中か。
 fn atlas_has(atlas: &super::atlas::Atlas, tpl: &pakenoba_core::template::Template, q: P2) -> bool {
