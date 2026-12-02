@@ -1426,8 +1426,13 @@ impl App {
     /// 柄や絵が変わっていたら、箱に貼る画像と、展開図の表示の画像を作り直す。
     fn refresh_art(&mut self, ctx: &egui::Context, rs: Option<&egui_wgpu::RenderState>, shown: Shown) {
         // シリーズのファイルが変わっていれば読み直し、表示枠は、表示データか大きさが変わったら組み直す。
+        let t = std::time::Instant::now();
         self.poll_series(false);
+        profile::lap("r.series", t);
+        let t = std::time::Instant::now();
         self.refresh_info();
+        profile::lap("r.info", t);
+        let t = std::time::Instant::now();
         // 素材を運んでいる間は、放したら置かれる柄を、仮に足して描く。
         let with_preview: Vec<Placed>;
         let chosen: Vec<usize>;
@@ -1447,6 +1452,8 @@ impl App {
                 (base, Marks { selected: &chosen, hover: None })
             }
         };
+        profile::lap("r.prep", t);
+        let t = std::time::Instant::now();
         // 色覚の見え方を変えたら、展開図の絵を出し直す（細かい絵も描き直す）。
         let vision = crate::vision::current();
         if self.vision_seen != vision {
@@ -1494,6 +1501,8 @@ impl App {
             self.back_tex_dirty = true;
             self.sharp.changed();
         }
+        profile::lap("r.compose", t);
+        let t = std::time::Instant::now();
         // 展開図の表示の画像は、その表示を出しているときだけ作る（柄を動かす間の負荷を抑える）。
         if shown.front && self.front_tex_dirty {
             self.front_tex = Some(views::texture(ctx, "sheet-front", self.sheet.w, self.sheet.h, &self.front_rgba));
@@ -1509,6 +1518,7 @@ impl App {
             self.sharp.job = job;
         }
         self.finish_sharp(ctx, rs);
+        profile::lap("r.tex_sharp", t);
     }
 
     /// 工程を移ったら、視点を、その工程のものに切り替える。
@@ -1649,6 +1659,61 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let started = std::time::Instant::now();
+        self.ui_frame(ui, frame);
+        profile::lap("frame", started);
+        profile::frame_end();
+    }
+}
+
+/// 重さの調べ（PAKENOBA_PROFILE=1 のときだけ。60 フレームごとに、区間ごとの平均と最大の ms を、標準エラーと profile.log に出す）。
+pub(crate) mod profile {
+    use std::collections::BTreeMap;
+    use std::sync::{LazyLock, Mutex};
+    use std::time::Instant;
+
+    static ON: LazyLock<bool> = LazyLock::new(|| std::env::var_os("PAKENOBA_PROFILE").is_some());
+    /// フレームの数と、区間ごとの（合計、最大）。
+    type Laps = (u32, BTreeMap<&'static str, (f64, f64)>);
+    static LAPS: LazyLock<Mutex<Laps>> = LazyLock::new(|| Mutex::new((0, BTreeMap::new())));
+
+    pub fn lap(name: &'static str, since: Instant) {
+        if !*ON {
+            return;
+        }
+        let ms = since.elapsed().as_secs_f64() * 1000.0;
+        let mut laps = LAPS.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = laps.1.entry(name).or_insert((0.0, 0.0));
+        entry.0 += ms;
+        entry.1 = entry.1.max(ms);
+    }
+
+    pub fn frame_end() {
+        if !*ON {
+            return;
+        }
+        let mut laps = LAPS.lock().unwrap_or_else(|e| e.into_inner());
+        laps.0 += 1;
+        if laps.0 >= 60 {
+            let n = f64::from(laps.0);
+            let line: Vec<String> = laps.1.iter().map(|(k, (sum, max))| format!("{k} {:.1}/{:.1}", sum / n, max)).collect();
+            // Windows では窓のアプリに標準エラーがないので、ファイルにも書く（使う人のデータのフォルダの profile.log）。
+            let text = format!("[profile] {}\n", line.join("  "));
+            eprint!("{text}");
+            if let Some(dir) = crate::app::settings::data_dir() {
+                use std::io::Write;
+                let _ = std::fs::create_dir_all(&dir);
+                if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("profile.log")) {
+                    let _ = file.write_all(text.as_bytes());
+                }
+            }
+            *laps = (0, BTreeMap::new());
+        }
+    }
+}
+
+impl App {
+    fn ui_frame(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         // 画面の大きさ（設定）。egui のキーでの拡大は止めてあるので、ここだけで決まる。
         let zoom = f32::from(self.settings.ui_scale) / 100.0;
         if (ui.ctx().zoom_factor() - zoom).abs() > 1e-3 {
@@ -1743,7 +1808,9 @@ impl eframe::App for App {
             }
         }
 
+        let t = std::time::Instant::now();
         self.layers_frame();
+        profile::lap("layers_frame", t);
         // 数値の欄から手を離したら、ひと続きの変更は終わり。
         if !ui.input(|i| i.pointer.any_down()) && !ui.ctx().egui_wants_keyboard_input() {
             self.editing = false;
@@ -1779,8 +1846,12 @@ impl eframe::App for App {
             self.agent_panel(ui);
         }
         self.key_window(ui.ctx());
+        let t = std::time::Instant::now();
         self.adopt_new_layers();
+        profile::lap("adopt", t);
+        let t = std::time::Instant::now();
         self.settle_history();
+        profile::lap("history", t);
         self.poll_imagegen(ui.ctx());
         if !self.home && !self.library.open {
             self.imagegen_window(ui.ctx());
@@ -1811,13 +1882,17 @@ impl eframe::App for App {
                 self.output_settings(ui);
             }
         }
+        let t = std::time::Instant::now();
         self.rebuild_if_needed();
+        profile::lap("rebuild", t);
+        let t = std::time::Instant::now();
         if matches!(self.workspace, Workspace::Design | Workspace::Info) {
             // 素材、立体と展開図、プロパティ、レイヤー、作業の履歴、エージェントは、組み替えられるパネル（dock.rs）。
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.dock_area(ui, frame));
         } else {
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.views(ui, frame));
         }
+        profile::lap("panels", t);
         self.settle_hover(ui.ctx());
     }
 }

@@ -332,7 +332,9 @@ impl App {
         let shown = if matches!(self.workspace, Workspace::Design | Workspace::Info) { self.shown } else { Shown::SOLID_ONLY };
         let rs: Option<egui_wgpu::RenderState> = frame.wgpu_render_state().cloned();
         self.render_state.clone_from(&rs);
+        let t = std::time::Instant::now();
         self.refresh_art(ui.ctx(), rs.as_ref(), shown);
+        super::profile::lap("v.refresh_art", t);
         ui.painter().rect_filled(rect, 0.0, ui.visuals().window_stroke.color);
         self.hover = None;
         let [solid, front, back] = layout(rect, shown);
@@ -361,7 +363,9 @@ impl App {
             if self.workspace == Workspace::Output && self.output_kind == super::peek::PEEK_OUTPUT {
                 self.peek_view(ui, view, rs.as_ref());
             } else {
+                let t = std::time::Instant::now();
                 candidate = self.solid_view(ui, view, rs.as_ref(), carry.filter(|(_, p)| view.contains(*p)));
+                super::profile::lap("v.solid", t);
                 if self.workspace == Workspace::Output {
                     self.shot_frame(ui, view);
                     self.movie_preview_overlay(ui, view);

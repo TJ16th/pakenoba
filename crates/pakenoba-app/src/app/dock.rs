@@ -230,8 +230,8 @@ struct Content<'a> {
     frame: &'a mut eframe::Frame,
 }
 
-impl DockContent<PanelId> for Content<'_> {
-    fn body(&mut self, ui: &mut egui::Ui, panel: &PanelId) {
+impl Content<'_> {
+    fn panel_body(&mut self, ui: &mut egui::Ui, panel: &PanelId) {
         match panel {
             PanelId::Canvas => self.app.views(ui, self.frame),
             PanelId::Properties => self.app.properties_body(ui),
@@ -247,6 +247,25 @@ impl DockContent<PanelId> for Content<'_> {
             PanelId::LabelBlocks => self.app.label_blocks_body(ui),
             PanelId::LabelCheck => self.app.label_check_body(ui),
         }
+    }
+}
+
+impl DockContent<PanelId> for Content<'_> {
+    fn body(&mut self, ui: &mut egui::Ui, panel: &PanelId) {
+        let started = std::time::Instant::now();
+        self.panel_body(ui, panel);
+        let name: &'static str = match panel {
+            PanelId::Canvas => "p.canvas",
+            PanelId::Properties => "p.properties",
+            PanelId::Layers => "p.layers",
+            PanelId::History => "p.history",
+            PanelId::Assets => "p.assets",
+            PanelId::Agent => "p.agent",
+            PanelId::LabelContent => "p.label_content",
+            PanelId::LabelBlocks => "p.label_blocks",
+            PanelId::LabelCheck => "p.label_check",
+        };
+        super::profile::lap(name, started);
     }
 
     fn logical_label(&self, panel: &PanelId) -> String {
