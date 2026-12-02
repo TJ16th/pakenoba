@@ -1955,3 +1955,6 @@ blend	Color	カラー
 	white ink	白版
 	{first} and {more} more	{first} ほか {more} 件
 	{label} ({list})	{label}（{list}）
+	Fields	項目
+	Move up	上へ
+	Move down	下へ

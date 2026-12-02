@@ -282,16 +282,22 @@ impl App {
         self.refresh_info();
     }
 
-    /// 表示の工程の左の欄: 表示データの項目。
-    pub(super) fn info_data_panel(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::left("info-data").resizable(false).exact_size(380.0).frame(super::theme::side_frame()).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.heading(t!("Product information"));
+    /// ラベルの工程の「ラベルの内容」のパネル（組み替えられるパネル。dock.rs）: 項目と値。
+    pub(super) fn label_content_body(&mut self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical().id_salt("label-content").auto_shrink([false, false]).show(ui, |ui| {
+            super::theme::panel_body().show(ui, |ui| {
+                super::kit::compact(ui);
+                self.label_content(ui);
             });
+        });
+    }
+
+    fn label_content(&mut self, ui: &mut egui::Ui) {
+        {
             match self.active_variant() {
-                Some(v) => ui.weak(t!("Values you change now apply only to \"{}\". Labels, kinds and new fields apply to every variant.", v.name)),
-                None if !self.variants.list.is_empty() => ui.weak(t!("Showing the shared values. Pick a variant at the top to change its values only.")),
-                None => ui.weak(t!("Enter the product information here. Info blocks on the package show it.")),
+                Some(v) => super::kit::caption(ui, &t!("Values you change now apply only to \"{}\". Labels, kinds and new fields apply to every variant.", v.name)),
+                None if !self.variants.list.is_empty() => super::kit::caption(ui, t!("Showing the shared values. Pick a variant at the top to change its values only.")),
+                None => super::kit::caption(ui, t!("Enter the product information here. Info blocks on the package show it.")),
             };
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
@@ -320,14 +326,12 @@ impl App {
                     }
                 }
             });
-            ui.separator();
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                self.series_section(ui);
-                ui.separator();
-                self.series_rows(ui);
-                self.info_rows(ui);
-            });
-        });
+            ui.add_space(6.0);
+            self.series_section(ui);
+            super::kit::heading(ui, t!("Fields"));
+            self.series_rows(ui);
+            self.info_rows(ui);
+        }
     }
 
     /// シリーズから受け継いだ項目（案件で上書きしていないもの）。値を変えると、案件で上書きする。
@@ -378,31 +382,44 @@ impl App {
             let varied = common.as_ref().and_then(|c| c.field(&field.key)).is_some_and(|c| c.value != field.value);
             let mut changed = false;
             let mut reset = false;
-            egui::Frame::new().inner_margin(egui::Margin::symmetric(4, 4)).show(ui, |ui| {
+            egui::Frame::new().stroke(egui::Stroke::new(1.0, super::theme::CONTROL_EDGE)).corner_radius(4.0).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    changed |= ui.add(egui::TextEdit::singleline(&mut field.label).desired_width(150.0).hint_text(t!("Label"))).changed();
-                    egui::ComboBox::from_id_salt(("info-kind", i)).selected_text(kind_label(field.kind)).width(96.0).show_ui(ui, |ui| {
-                        for kind in KINDS {
-                            if ui.selectable_label(field.kind == kind, kind_label(kind)).clicked() && field.kind != kind {
-                                field.kind = kind;
-                                changed = true;
-                            }
-                        }
-                    });
+                    // 見出し（太字、枠なし）。右に、種類、必須、並べ替えと削除のメニュー。
+                    let width = (ui.available_width() - 150.0).max(80.0);
+                    changed |= ui.add(egui::TextEdit::singleline(&mut field.label).font(egui::FontId::proportional(13.0)).frame(egui::Frame::NONE).desired_width(width).hint_text(t!("Label"))).changed();
                     if varied {
-                        let mark = ui.label(egui::RichText::new("◆").color(super::theme::ACCENT));
-                        mark.on_hover_text(t!("Changed only in this variant"));
+                        ui.label(egui::RichText::new("◆").color(super::theme::ACCENT)).on_hover_text(t!("Changed only in this variant"));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("✕").on_hover_text(t!("Remove this field")).clicked() {
-                            action = Some((i, 0));
+                        ui.menu_button("⋯", |ui| {
+                            if ui.add_enabled(i > 0, egui::Button::new(t!("Move up"))).clicked() {
+                                action = Some((i, -1));
+                                ui.close();
+                            }
+                            if ui.add_enabled(i + 1 < n, egui::Button::new(t!("Move down"))).clicked() {
+                                action = Some((i, 1));
+                                ui.close();
+                            }
+                            ui.separator();
+                            if ui.button(t!("Remove this field")).clicked() {
+                                action = Some((i, 0));
+                                ui.close();
+                            }
+                        });
+                        let chip = egui::RichText::new(t!("Required")).size(11.0).color(if field.required { super::theme::TEXT } else { super::theme::FAINT });
+                        if ui.selectable_label(field.required, chip).on_hover_text(t!("Check that this field is filled in and printed in an info block")).clicked() {
+                            field.required = !field.required;
+                            changed = true;
                         }
-                        if ui.add_enabled(i + 1 < n, egui::Button::new("↓").small()).clicked() {
-                            action = Some((i, 1));
-                        }
-                        if ui.add_enabled(i > 0, egui::Button::new("↑").small()).clicked() {
-                            action = Some((i, -1));
-                        }
+                        egui::ComboBox::from_id_salt(("info-kind", i)).selected_text(kind_label(field.kind)).width(84.0).show_ui(ui, |ui| {
+                            for kind in KINDS {
+                                if ui.selectable_label(field.kind == kind, kind_label(kind)).clicked() && field.kind != kind {
+                                    field.kind = kind;
+                                    changed = true;
+                                }
+                            }
+                        });
                     });
                 });
                 if field.kind == FieldKind::Marks {
@@ -436,8 +453,7 @@ impl App {
                     }
                 }
                 ui.horizontal(|ui| {
-                    changed |= ui.checkbox(&mut field.required, t!("Required")).on_hover_text(t!("Check that this field is filled in and printed in an info block")).changed();
-                    ui.weak(&field.key).on_hover_text(t!("The field's name, used by import and AI"));
+                    ui.label(egui::RichText::new(&field.key).size(10.5).color(super::theme::FAINT)).on_hover_text(t!("The field's name, used by import and AI"));
                     if varied && ui.small_button(t!("Back to the shared value")).clicked() {
                         reset = true;
                     }
@@ -455,7 +471,7 @@ impl App {
                     }
                 });
             });
-            ui.separator();
+            ui.add_space(4.0);
             if reset && let Some(c) = common.as_ref().and_then(|c| c.field(&field.key)) {
                 self.checkpoint();
                 self.info.fields[i].value = c.value.clone();
@@ -543,36 +559,54 @@ impl App {
         changed
     }
 
-    /// 表示の工程の右の欄: 表示枠の一覧と、選んだ枠の設定。
-    pub(super) fn info_side(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::right("info-side").resizable(false).exact_size(314.0).frame(super::theme::side_frame()).show(ui, |ui| {
-            ui.heading(t!("Info blocks"));
-            ui.weak(t!("Areas on the package where the product information goes."));
-            if ui.button(t!("Place an info block")).clicked() {
-                self.add_info_block(None, None, None);
-            }
-            ui.separator();
-            self.info_check(ui);
-            ui.separator();
-            let blocks = self.info_blocks();
-            if blocks.is_empty() {
-                ui.weak(t!("No info blocks yet."));
-            }
-            for &index in &blocks {
-                let label = self.layer_label(index);
-                let problem = matches!(&self.decals[index].picture, Picture::Info(art) if art.overflow || !art.notes.is_empty());
-                let text = if problem { format!("⚠ {label}") } else { label };
-                if ui.selectable_label(self.selected == Some(index), text).clicked() {
-                    self.select_only(Some(index));
+    /// ラベルの工程の「ラベル枠」のパネル: 枠の一覧（レイヤーの欄と同じ行の形）と、選んだ枠の設定。
+    pub(super) fn label_blocks_body(&mut self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical().id_salt("label-blocks").auto_shrink([false, false]).show(ui, |ui| {
+            super::theme::panel_body().show(ui, |ui| {
+                super::kit::compact(ui);
+                super::kit::caption(ui, t!("Areas on the package where the product information goes."));
+                ui.add_space(4.0);
+                if ui.button(format!("＋ {}", t!("Place an info block"))).clicked() {
+                    self.add_info_block(None, None, None);
                 }
-            }
-            if let Some(index) = self.selected.filter(|i| blocks.contains(i)) {
-                ui.separator();
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.add_space(6.0);
+                let blocks = self.info_blocks();
+                if blocks.is_empty() {
+                    super::kit::caption(ui, t!("No info blocks yet."));
+                }
+                for &index in &blocks {
+                    let label = self.layer_label(index);
+                    let problem = matches!(&self.decals[index].picture, Picture::Info(art) if art.overflow || !art.notes.is_empty());
+                    let selected = self.selected == Some(index);
+                    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), egui::Sense::click());
+                    let painter = ui.painter();
+                    let fill = if selected { super::theme::SELECTED } else if response.hovered() { super::theme::HOVER } else { egui::Color32::TRANSPARENT };
+                    painter.rect_filled(rect, 3.0, fill);
+                    super::icons::draw_label_block(painter, egui::pos2(rect.left() + 14.0, rect.center().y), egui::Stroke::new(1.0, super::theme::MUTED));
+                    painter.text(egui::pos2(rect.left() + 30.0, rect.center().y), egui::Align2::LEFT_CENTER, &label, egui::FontId::proportional(12.0), super::theme::TEXT);
+                    if problem {
+                        painter.text(egui::pos2(rect.right() - 8.0, rect.center().y), egui::Align2::RIGHT_CENTER, "⚠", egui::FontId::proportional(12.0), super::theme::WARN);
+                    }
+                    if response.clicked() {
+                        self.select_only(Some(index));
+                    }
+                }
+                if let Some(index) = self.selected.filter(|i| blocks.contains(i)) {
+                    ui.add_space(6.0);
                     let locked = self.decals[index].layer.locked;
                     self.info_block_properties(ui, index, locked);
-                });
-            }
+                }
+            });
+        });
+    }
+
+    /// ラベルの工程の「ラベルの検査」のパネル。
+    pub(super) fn label_check_body(&mut self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical().id_salt("label-check").auto_shrink([false, false]).show(ui, |ui| {
+            super::theme::panel_body().show(ui, |ui| {
+                super::kit::compact(ui);
+                self.info_check(ui);
+            });
         });
     }
 

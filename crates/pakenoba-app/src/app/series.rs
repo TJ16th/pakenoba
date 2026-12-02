@@ -260,13 +260,11 @@ impl App {
 
     /// 表示データの欄の上の、シリーズのまとまり。
     pub(super) fn series_section(&mut self, ui: &mut egui::Ui) {
-        egui::CollapsingHeader::new(match &self.series {
+        let title = match &self.series {
             Some(s) => t!("Series: {}", s.link.name),
             None => t!("Series: none").to_owned(),
-        })
-        .id_salt("info-series")
-        .default_open(self.series.is_some())
-        .show(ui, |ui| match self.series.clone() {
+        };
+        super::kit::section(ui, "info-series", &title, self.series.is_some(), false, |ui| match self.series.clone() {
             None => self.series_join_ui(ui),
             Some(state) => self.series_state_ui(ui, &state),
         });

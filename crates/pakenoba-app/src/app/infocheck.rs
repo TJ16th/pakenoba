@@ -53,10 +53,9 @@ impl App {
 
     /// 表示の工程の右の欄: 検査の決まりと、見つけたこと。
     pub(super) fn info_check(&mut self, ui: &mut egui::Ui) {
-        super::kit::heading(ui, t!("Label check"));
         let mut rule = self.info_rule;
         let same = |a: SizeRule, b: SizeRule| a.key() == b.key();
-        egui::ComboBox::from_id_salt("info-rule").selected_text(rule.name()).width(ui.available_width()).show_ui(ui, |ui| {
+        egui::ComboBox::from_id_salt("info-rule").selected_text(rule.name()).wrap_mode(egui::TextWrapMode::Truncate).width(ui.available_width()).show_ui(ui, |ui| {
             for choice in SizeRule::CHOICES {
                 if ui.selectable_label(same(rule, choice), choice.name()).clicked() && !same(rule, choice) {
                     rule = choice;
@@ -73,7 +72,7 @@ impl App {
             self.info_rule = rule;
         }
         if let Some(source) = rule.source() {
-            ui.weak(source);
+            super::kit::caption(ui, source);
         }
         let findings = self.info_findings();
         if findings.is_empty() {

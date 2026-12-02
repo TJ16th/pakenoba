@@ -1786,17 +1786,14 @@ impl eframe::App for App {
                 self.options_bar(ui);
                 self.tool_strip(ui);
             }
-            Workspace::Info => {
-                self.info_data_panel(ui);
-                self.info_side(ui);
-            }
+            Workspace::Info => {}
             Workspace::Output => {
                 self.output_list(ui);
                 self.output_settings(ui);
             }
         }
         self.rebuild_if_needed();
-        if self.workspace == Workspace::Design {
+        if matches!(self.workspace, Workspace::Design | Workspace::Info) {
             // 素材、立体と展開図、プロパティ、レイヤー、作業の履歴、エージェントは、組み替えられるパネル（dock.rs）。
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.dock_area(ui, frame));
         } else {

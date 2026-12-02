@@ -508,3 +508,65 @@ pub fn doc_tab(ui: &mut egui::Ui, text: &str, active: bool, closable: bool, tip:
     };
     (response, close)
 }
+
+/// パネルのアイコン（たたんだ列と、浮かせた窓のタブ）。どれも 16 px 角に収まる線の絵。
+pub(super) fn draw_panel(painter: &egui::Painter, c: Pos2, panel: super::dock::PanelId, stroke: Stroke) {
+    use super::dock::PanelId;
+    let p = |x: f32, y: f32| c + vec2(x, y);
+    match panel {
+        PanelId::Canvas => draw_box(painter, c, stroke),
+        // プロパティ: つまみの付いた 3 本の線（Photoshop のプロパティと同じ考え方）。
+        PanelId::Properties => {
+            for (y, x) in [(-4.5, 2.5), (0.0, -2.5), (4.5, 1.0)] {
+                painter.line_segment([p(-7.0, y), p(7.0, y)], stroke);
+                painter.circle_filled(p(x, y), 2.0, stroke.color);
+            }
+        }
+        // レイヤー: 重なった 2 枚のひし形。
+        PanelId::Layers => {
+            painter.add(Shape::closed_line(vec![p(0.0, -6.5), p(7.0, -2.5), p(0.0, 1.5), p(-7.0, -2.5)], stroke));
+            painter.add(Shape::line(vec![p(-7.0, 1.5), p(0.0, 5.5), p(7.0, 1.5)], stroke));
+        }
+        // 作業の履歴: 戻る矢印の付いた時計。
+        PanelId::History => {
+            let r = 6.0;
+            let arc: Vec<Pos2> = (0..=20).map(|i| {
+                let a = std::f32::consts::PI * (0.75 + 1.6 * i as f32 / 20.0);
+                p(r * a.cos(), r * a.sin())
+            }).collect();
+            let start = arc[0];
+            painter.add(Shape::line(arc, stroke));
+            painter.add(Shape::line(vec![start + vec2(-2.5, -0.5), start, start + vec2(0.5, -2.8)], stroke));
+            painter.add(Shape::line(vec![p(0.0, -3.0), p(0.0, 0.0), p(2.5, 1.5)], stroke));
+        }
+        PanelId::Assets => draw_image(painter, c, stroke),
+        PanelId::Agent => draw_chat(painter, c, stroke),
+        // ラベルの内容: 見出しと値の行が並んだ紙。
+        PanelId::LabelContent => {
+            painter.rect_stroke(Rect::from_min_max(p(-6.0, -7.0), p(6.0, 7.0)), 1.5, stroke, StrokeKind::Middle);
+            for y in [-3.0, 0.5, 4.0] {
+                painter.line_segment([p(-3.5, y), p(-1.5, y)], stroke);
+                painter.line_segment([p(0.5, y), p(3.5, y)], stroke);
+            }
+        }
+        // ラベル枠: 箱の面の上の、点線の四角。
+        PanelId::LabelBlocks => {
+            let r = Rect::from_min_max(p(-7.0, -5.5), p(7.0, 5.5));
+            for (a, b) in [(r.left_top(), r.right_top()), (r.right_top(), r.right_bottom()), (r.right_bottom(), r.left_bottom()), (r.left_bottom(), r.left_top())] {
+                painter.extend(Shape::dashed_line(&[a, b], stroke, 2.0, 1.6));
+            }
+            painter.line_segment([p(-3.5, -1.5), p(3.5, -1.5)], stroke);
+            painter.line_segment([p(-3.5, 1.5), p(1.5, 1.5)], stroke);
+        }
+        // ラベルの検査: 丸の中のチェック。
+        PanelId::LabelCheck => {
+            painter.circle_stroke(c, 6.5, stroke);
+            painter.add(Shape::line(vec![p(-3.0, 0.2), p(-0.8, 2.6), p(3.2, -2.4)], stroke));
+        }
+    }
+}
+
+/// ラベル枠の一覧の行のアイコン（ラベル枠のパネルと同じ絵）。
+pub(super) fn draw_label_block(painter: &egui::Painter, c: Pos2, stroke: Stroke) {
+    draw_panel(painter, c, super::dock::PanelId::LabelBlocks, stroke);
+}
