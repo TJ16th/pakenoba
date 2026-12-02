@@ -502,6 +502,8 @@ pub fn shown(placed: &Placed, wait: bool) -> Picture {
         _ => true,
     };
     let wait = wait || (!slow && small);
+    // 被写体の抽出の結果は、ディスクにも取っておく（開き直したときに、待たずに出せるように）。
+    let disk = if slow && restyle.is_none() { disk_key(&placed.picture, &stack) } else { None };
     {
         let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         cache.tick += 1;
@@ -520,6 +522,10 @@ pub fn shown(placed: &Placed, wait: bool) -> Picture {
                 }
             }
         }
+    }
+    if let Some(found) = disk.as_deref().and_then(read_disk) {
+        store(key, found.clone());
+        return found;
     }
     let (picture, size) = (placed.picture.clone(), placed.size);
     let make = move || {
@@ -542,17 +548,127 @@ pub fn shown(placed: &Placed, wait: bool) -> Picture {
     };
     if wait {
         let (picture, notes) = make();
+        if notes.is_empty()
+            && let Some(name) = &disk
+        {
+            write_disk(name, &picture);
+        }
         NOTES.lock().unwrap_or_else(|e| e.into_inner()).extend(notes);
         store(key, picture.clone());
         return picture;
     }
     std::thread::spawn(move || {
         let (picture, notes) = make();
+        if notes.is_empty()
+            && let Some(name) = &disk
+        {
+            write_disk(name, &picture);
+        }
         NOTES.lock().unwrap_or_else(|e| e.into_inner()).extend(notes);
         store(key, picture);
         wake();
     });
     waiting(placed)
+}
+
+/// ディスクの置き場（使う人のデータのフォルダの cache/adjust）。
+fn disk_dir() -> Option<std::path::PathBuf> {
+    crate::app::settings::data_dir().map(|d| d.join("cache").join("adjust"))
+}
+
+/// 絵の中身と調整から決まる、ディスクの名前（中身の SHA-256。同じ絵の同じ調整なら、どの案件でも同じ名前）。
+/// 絵ごとの中身の計算は、同じ絵（同じ Arc）なら 1 回だけ。
+fn disk_key(picture: &Picture, stack: &[AdjustKind]) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    /// 読んだ絵と、その中身の SHA-256。
+    type Seen = Vec<(std::sync::Weak<Vec<u8>>, String)>;
+    static SEEN: LazyLock<Mutex<Seen>> = LazyLock::new(|| Mutex::new(Vec::new()));
+    let Picture::Image { w, h, rgba, .. } = picture else { return None };
+    let content = {
+        let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        seen.retain(|(weak, _)| weak.strong_count() > 0);
+        match seen.iter().find(|(weak, _)| weak.upgrade().is_some_and(|a| Arc::ptr_eq(&a, rgba))) {
+            Some((_, hash)) => hash.clone(),
+            None => {
+                let mut hasher = Sha256::new();
+                hasher.update((*w as u64).to_le_bytes());
+                hasher.update((*h as u64).to_le_bytes());
+                hasher.update(rgba.as_slice());
+                let hash = hex(&hasher.finalize());
+                seen.push((Arc::downgrade(rgba), hash.clone()));
+                hash
+            }
+        }
+    };
+    let mut hasher = Sha256::new();
+    hasher.update(content.as_bytes());
+    hasher.update(format!("{stack:?}").as_bytes());
+    // 高画質のモデルを取ってきたら、結果が変わるので、名前も変える。
+    hasher.update(format!("{}", crate::models::fine_model_ready()).as_bytes());
+    Some(format!("{}.png", hex(&hasher.finalize())))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn read_disk(name: &str) -> Option<Picture> {
+    let path = disk_dir()?.join(name);
+    let bytes = std::fs::read(&path).ok()?;
+    let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    let mut reader = decoder.read_info().ok()?;
+    let mut buf = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut buf).ok()?;
+    if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
+        return None;
+    }
+    buf.truncate(info.buffer_size());
+    // 使った印に、日時を新しくする（古いものから消すため）。
+    let _ = std::fs::File::options().append(true).open(&path).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+    Some(Picture::Image { w: info.width as usize, h: info.height as usize, rgba: Arc::new(buf), vector: false })
+}
+
+/// 書いておく。置き場が 1 GB を超えたら、長く使っていないものから消す。
+fn write_disk(name: &str, picture: &Picture) {
+    let (Some(dir), Picture::Image { w, h, rgba, .. }) = (disk_dir(), picture) else { return };
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, *w as u32, *h as u32);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
+        let Ok(mut writer) = encoder.write_header() else { return };
+        if writer.write_image_data(rgba).is_err() || writer.finish().is_err() {
+            return;
+        }
+    }
+    // 書きかけのファイルを読まないように、別の名前で書いてから名前を変える。
+    let tmp = dir.join(format!("{name}.part"));
+    if std::fs::write(&tmp, &out).is_err() || std::fs::rename(&tmp, dir.join(name)).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(&dir) else { return };
+    let mut files: Vec<(std::time::SystemTime, u64, std::path::PathBuf)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let meta = e.metadata().ok()?;
+            Some((meta.modified().ok()?, meta.len(), e.path()))
+        })
+        .collect();
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    files.sort_by_key(|f| f.0);
+    for (_, len, path) in files {
+        if total <= 1 << 30 {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total -= len;
+        }
+    }
 }
 
 /// 被写体の抽出を待つあいだの絵: 何も描かない（背景の付いた元の絵が見えて、あとから消えるより自然）。
@@ -584,6 +700,22 @@ fn store(key: String, picture: Picture) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 被写体の抽出の結果は_ディスクに取っておき_開き直しても使える() {
+        let rgba: Vec<u8> = (0..32 * 16).flat_map(|i| [(i % 251) as u8, 40, 200, 255]).collect();
+        let a = Picture::Image { w: 32, h: 16, rgba: Arc::new(rgba.clone()), vector: false };
+        let b = Picture::Image { w: 32, h: 16, rgba: Arc::new(rgba), vector: false };
+        let stack = [AdjustKind::Subject { fine: false }];
+        let name = disk_key(&a, &stack).unwrap();
+        assert_eq!(disk_key(&b, &stack).as_deref(), Some(name.as_str()), "同じ中身なら、別に読んだ絵でも同じ名前");
+        assert_ne!(disk_key(&a, &[AdjustKind::Subject { fine: true }]), Some(name.clone()));
+        let made: Vec<u8> = (0..32 * 16).flat_map(|i| [9, 8, 7, (i % 2 * 255) as u8]).collect();
+        write_disk(&name, &Picture::Image { w: 32, h: 16, rgba: Arc::new(made.clone()), vector: false });
+        let Some(Picture::Image { w, h, rgba, .. }) = read_disk(&name) else { panic!("読めない") };
+        assert_eq!((w, h, rgba.as_slice()), (32, 16, made.as_slice()));
+        let _ = std::fs::remove_file(disk_dir().unwrap().join(&name));
+    }
 
     #[test]
     fn 画素ごとの調整() {
