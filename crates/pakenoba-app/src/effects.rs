@@ -493,6 +493,15 @@ pub fn shown(placed: &Placed, wait: bool) -> Picture {
         return placed.picture.clone();
     }
     let key = format!("{}|{stack:?}|{:?}", picture_key(&placed.picture, placed.size), restyle.as_ref().map(|(_, style)| style));
+    // 被写体の抽出（AI のモデル）は時間がかかるので、別のスレッドで作る。それ以外（背景を透明に、色の調整、
+    // ベクターの色）は速いので、絵が大きすぎなければ、その場で作る。開いた直後や調整を変えた直後に、
+    // 調整のない元の絵（透過していない背景など）が一瞬見えないように。
+    let slow = stack.iter().any(|k| matches!(k, AdjustKind::Subject { .. }));
+    let small = match &placed.picture {
+        Picture::Image { w, h, .. } => w * h <= 8_000_000,
+        _ => true,
+    };
+    let wait = wait || (!slow && small);
     {
         let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         cache.tick += 1;
@@ -502,7 +511,7 @@ pub fn shown(placed: &Placed, wait: bool) -> Picture {
                 *used = tick;
                 return picture.clone();
             }
-            Some(Slot::Running) if !wait => return placed.picture.clone(),
+            Some(Slot::Running) if !wait => return waiting(placed),
             Some(Slot::Running) => {}
             None => {
                 if !wait {
@@ -543,7 +552,15 @@ pub fn shown(placed: &Placed, wait: bool) -> Picture {
         store(key, picture);
         wake();
     });
-    placed.picture.clone()
+    waiting(placed)
+}
+
+/// 被写体の抽出を待つあいだの絵: 何も描かない（背景の付いた元の絵が見えて、あとから消えるより自然）。
+fn waiting(placed: &Placed) -> Picture {
+    match &placed.picture {
+        Picture::Image { .. } => Picture::Image { w: 1, h: 1, rgba: Arc::new(vec![0; 4]), vector: false },
+        other => other.clone(),
+    }
 }
 
 /// 作った絵を、すべて忘れる（高画質のモデルを取ってきたときなど、同じ調整でも結果が変わるとき）。

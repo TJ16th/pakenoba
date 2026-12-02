@@ -2523,10 +2523,10 @@ mod tests {
         app.add_adjustment(AdjustKind::Invert);
         assert_eq!(app.decals[0].layer.adjust.len(), 1);
         assert!(app.knob_target(None).is_none());
-        // 小さな絵は、柄の色（赤）を出す。
+        // 小さな絵は、調整を効かせた色（赤を反転した水色）を、すぐに出す。
         let thumb = picture_thumb(&app.decals[0]);
         let mid = (THUMB_PX / 2 * THUMB_PX + THUMB_PX / 2) * 4;
-        assert!(thumb[mid] > 200 && thumb[mid + 1] < 60, "{:?}", &thumb[mid..mid + 4]);
+        assert!(thumb[mid] < 60 && thumb[mid + 1] > 200, "{:?}", &thumb[mid..mid + 4]);
     }
 
     #[test]
