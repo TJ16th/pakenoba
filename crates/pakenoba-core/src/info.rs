@@ -348,6 +348,71 @@ pub struct InfoSlot {
     pub title_fill: Option<[u8; 3]>,
     /// 見出しの列の幅（mm。枠の左端から、列の区切りの線まで）。None なら、いちばん長い見出しに合わせる。
     pub label_width: Option<f32>,
+    /// QR コードの作り方と見せ方。
+    pub qr: QrStyle,
+}
+
+/// QR コードの誤り訂正のレベル（汚れや欠けに、どれだけ強いか）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum QrEcc {
+    /// 約 7 % まで読める。ドットがいちばん少ない。
+    Low,
+    /// 約 15 %。
+    #[default]
+    Medium,
+    /// 約 25 %。
+    Quartile,
+    /// 約 30 %。ドットがいちばん多い。
+    High,
+}
+
+impl QrEcc {
+    pub const ALL: [QrEcc; 4] = [QrEcc::Low, QrEcc::Medium, QrEcc::Quartile, QrEcc::High];
+
+    /// ファイルとコマンドでの名前（L、M、Q、H）。
+    pub fn code(self) -> &'static str {
+        match self {
+            QrEcc::Low => "L",
+            QrEcc::Medium => "M",
+            QrEcc::Quartile => "Q",
+            QrEcc::High => "H",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<QrEcc> {
+        QrEcc::ALL.into_iter().find(|e| e.code().eq_ignore_ascii_case(code.trim()))
+    }
+
+    fn lib(self) -> qrcodegen::QrCodeEcc {
+        match self {
+            QrEcc::Low => qrcodegen::QrCodeEcc::Low,
+            QrEcc::Medium => qrcodegen::QrCodeEcc::Medium,
+            QrEcc::Quartile => qrcodegen::QrCodeEcc::Quartile,
+            QrEcc::High => qrcodegen::QrCodeEcc::High,
+        }
+    }
+}
+
+/// QR コードの作り方と見せ方。
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct QrStyle {
+    /// 1 辺の長さ（mm。まわりの余白を含む）。None なら、項目の列の幅に合わせて自動（25 mm まで）。
+    pub size: Option<f32>,
+    /// 誤り訂正のレベル。
+    pub ecc: QrEcc,
+    /// 型番（1〜40。1 辺のドットの数は 17 + 4 × 型番）。0 なら、文字が入るいちばん小さい型番。
+    /// 文字が入らなければ、入る型番まで大きくする。
+    pub version: u8,
+    /// 地を白く塗らない（紙や下の絵が見える。地が明るいときだけ使う）。
+    pub clear: bool,
+}
+
+/// QR コードの 1 辺の長さ（mm）の範囲。
+pub const QR_SIZE: RangeInclusive<f32> = 5.0..=100.0;
+
+/// 型番 `version` の、1 辺のドットの数。
+pub fn qr_modules_of(version: u8) -> usize {
+    17 + 4 * version as usize
 }
 
 /// 塗りの上に置く文字の色: 塗りが暗ければ白、そうでなければ `ink`。
@@ -373,7 +438,7 @@ pub const MARK_SIZE: RangeInclusive<f32> = 2.0..=60.0;
 impl Default for InfoSlot {
     fn default() -> Self {
         // 2.5 mm は約 7 ポイント。1.94 mm（5.5 ポイント）は、日本の食品表示の、小さい包装での下限。
-        InfoSlot { fields: Vec::new(), title: String::new(), font: String::new(), style: String::new(), size: 2.5, min_size: 1.94, color: [0, 0, 0], frame: true, mark_size: 8.0, fill: None, head_fill: None, title_fill: None, label_width: None }
+        InfoSlot { fields: Vec::new(), title: String::new(), font: String::new(), style: String::new(), size: 2.5, min_size: 1.94, color: [0, 0, 0], frame: true, mark_size: 8.0, fill: None, head_fill: None, title_fill: None, label_width: None, qr: QrStyle::default() }
     }
 }
 
@@ -529,11 +594,19 @@ pub const QR_QUIET: usize = 4;
 
 /// 文字から QR コードを作る（誤り訂正は M。汚れや印刷のかすれに、ある程度強い）。
 pub fn qr(text: &str) -> Result<Qr, String> {
+    qr_with(text, &QrStyle::default())
+}
+
+/// 文字から、`style` の誤り訂正と型番で QR コードを作る。型番が小さすぎて入らなければ、入る型番まで大きくする。
+/// 誤り訂正は、決めたレベルのまま（型番に余りがあっても、勝手に上げない）。
+pub fn qr_with(text: &str, style: &QrStyle) -> Result<Qr, String> {
     let text = text.trim();
     if text.is_empty() {
         return Err(t!("The QR code text is empty").to_owned());
     }
-    let code = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium).map_err(|_| t!("The text is too long for a QR code").to_owned())?;
+    let segments = qrcodegen::QrSegment::make_segments(text);
+    let min = qrcodegen::Version::new(style.version.clamp(1, 40));
+    let code = qrcodegen::QrCode::encode_segments_advanced(&segments, style.ecc.lib(), min, qrcodegen::Version::MAX, None, false).map_err(|_| t!("The text is too long for a QR code").to_owned())?;
     let size = code.size() as usize;
     let modules = (0..size).flat_map(|y| (0..size).map(move |x| (x, y))).map(|(x, y)| code.get_module(x as i32, y as i32)).collect();
     Ok(Qr { size, modules })

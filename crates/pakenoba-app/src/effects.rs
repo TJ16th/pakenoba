@@ -501,7 +501,12 @@ pub fn shown(placed: &Placed, wait: bool) -> Picture {
         Picture::Image { w, h, .. } => w * h <= 8_000_000,
         _ => true,
     };
-    let wait = wait || (!slow && small);
+    // 同じレイヤーの、前に出した絵（調整を動かしている間は、新しい絵ができるまで、これを出す）。
+    let id = placed.layer.id;
+    let last = if id == 0 { None } else { lock_last().get(&id).cloned() };
+    // その場で作るのは、出す絵がまだないとき（開いた直後や、調整を足した直後）だけ。
+    // 調整の値を動かしている間は、別のスレッドで作る（大きな絵で、つまみが止まらないように）。
+    let wait = wait || (!slow && small && last.is_none());
     // 被写体の抽出の結果は、ディスクにも取っておく（開き直したときに、待たずに出せるように）。
     let disk = if slow && restyle.is_none() { disk_key(&placed.picture, &stack) } else { None };
     {
@@ -511,9 +516,12 @@ pub fn shown(placed: &Placed, wait: bool) -> Picture {
         match cache.slots.get_mut(&key) {
             Some(Slot::Ready { picture, used }) => {
                 *used = tick;
-                return picture.clone();
+                let picture = picture.clone();
+                drop(cache);
+                remember(id, &picture);
+                return picture;
             }
-            Some(Slot::Running) if !wait => return waiting(placed),
+            Some(Slot::Running) if !wait => return last.unwrap_or_else(|| waiting(placed)),
             Some(Slot::Running) => {}
             None => {
                 if !wait {
@@ -525,6 +533,7 @@ pub fn shown(placed: &Placed, wait: bool) -> Picture {
     }
     if let Some(found) = disk.as_deref().and_then(read_disk) {
         store(key, found.clone());
+        remember(id, &found);
         return found;
     }
     let (picture, size) = (placed.picture.clone(), placed.size);
@@ -555,6 +564,7 @@ pub fn shown(placed: &Placed, wait: bool) -> Picture {
         }
         NOTES.lock().unwrap_or_else(|e| e.into_inner()).extend(notes);
         store(key, picture.clone());
+        remember(id, &picture);
         return picture;
     }
     std::thread::spawn(move || {
@@ -568,7 +578,25 @@ pub fn shown(placed: &Placed, wait: bool) -> Picture {
         store(key, picture);
         wake();
     });
-    waiting(placed)
+    last.unwrap_or_else(|| waiting(placed))
+}
+
+/// レイヤーごとの、最後に出した調整後の絵。
+fn lock_last() -> std::sync::MutexGuard<'static, std::collections::HashMap<u32, Picture>> {
+    static LAST: LazyLock<Mutex<std::collections::HashMap<u32, Picture>>> = LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+    LAST.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn remember(id: u32, picture: &Picture) {
+    if id == 0 {
+        return;
+    }
+    let mut last = lock_last();
+    // 覚えすぎない（開き直しを重ねたときなど）。
+    if last.len() > 256 && !last.contains_key(&id) {
+        last.clear();
+    }
+    last.insert(id, picture.clone());
 }
 
 /// ディスクの置き場（使う人のデータのフォルダの cache/adjust）。

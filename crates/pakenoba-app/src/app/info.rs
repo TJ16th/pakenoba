@@ -303,6 +303,13 @@ impl App {
                     ui.end_row();
                 }
             });
+            // QR コード（枠に QR コードの項目があるときだけ）。
+            let info = self.effective_info();
+            let qr_value = slot.pick(&info).iter().find(|f| f.kind == FieldKind::Qr).map(|f| f.value.clone());
+            if let Some(value) = qr_value {
+                ui.add_space(4.0);
+                changed |= qr_settings(ui, &mut slot.qr, &value, art.size_mm[0] - art.label_width_used);
+            }
             // 入れる項目。
             ui.add_space(4.0);
             ui.label(t!("Fields in this block"));
@@ -816,6 +823,72 @@ impl App {
         done.added += 1;
         key
     }
+}
+
+/// QR コードの設定（大きさ、誤り訂正、ドットの数、地）。変えたら真。`room` は値の列の幅（mm）。
+fn qr_settings(ui: &mut egui::Ui, qr: &mut pakenoba_core::info::QrStyle, value: &str, room: f32) -> bool {
+    use pakenoba_core::info::{QR_QUIET, QR_SIZE, QrEcc, qr_modules_of, qr_with};
+    let mut changed = false;
+    super::kit::caption(ui, t!("QR code"));
+    egui::Grid::new("info-qr").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+        // 大きさ（余白を含む 1 辺）。
+        ui.label(t!("QR size"));
+        ui.horizontal(|ui| {
+            let mut auto = qr.size.is_none();
+            if ui.checkbox(&mut auto, t!("Auto")).on_hover_text(t!("Fit the value column, up to 25 mm")).changed() {
+                qr.size = if auto { None } else { Some(room.clamp(*QR_SIZE.start(), 25.0)) };
+                changed = true;
+            }
+            if let Some(size) = &mut qr.size {
+                changed |= super::kit::number(ui, 70.0, size, QR_SIZE, " mm").on_hover_text(t!("One side, including the white margin around the code")).changed();
+            }
+        });
+        ui.end_row();
+        // 誤り訂正。
+        ui.label(t!("Error correction"));
+        let name = |e: QrEcc| match e {
+            QrEcc::Low => t!("L (7 %)"),
+            QrEcc::Medium => t!("M (15 %)"),
+            QrEcc::Quartile => t!("Q (25 %)"),
+            QrEcc::High => t!("H (30 %)"),
+        };
+        egui::ComboBox::from_id_salt("info-qr-ecc").selected_text(name(qr.ecc)).show_ui(ui, |ui| {
+            for e in QrEcc::ALL {
+                changed |= ui.selectable_value(&mut qr.ecc, e, name(e)).changed();
+            }
+        })
+        .response
+        .on_hover_text(t!("How much of the code can be dirty or missing and still read. Higher needs more dots"));
+        ui.end_row();
+        // ドットの数（型番）。
+        ui.label(t!("Dots"));
+        let made = qr_with(value, qr);
+        let used = made.as_ref().map(|c| c.size).unwrap_or(0);
+        let text = |v: u8| if v == 0 { t!("Auto (fewest)").to_owned() } else { let n = qr_modules_of(v); t!("{n} × {n} (version {v})", n = n, v = v).to_owned() };
+        egui::ComboBox::from_id_salt("info-qr-version").selected_text(text(qr.version)).height(300.0).show_ui(ui, |ui| {
+            for v in 0..=40u8 {
+                changed |= ui.selectable_value(&mut qr.version, v, text(v)).changed();
+            }
+        })
+        .response
+        .on_hover_text(t!("More dots read the same text but each dot is smaller. If the text does not fit, more are used"));
+        ui.end_row();
+        ui.label("");
+        match &made {
+            Ok(_) => {
+                let side = qr.size.unwrap_or_else(|| room.min(25.0));
+                let module = side / (used + 2 * QR_QUIET) as f32;
+                super::kit::caption(ui, &t!("{n} × {n} dots, one dot ≈ {m:.2} mm", n = used, m = module));
+            }
+            Err(e) => super::kit::caption(ui, e),
+        }
+        ui.end_row();
+        // 地。
+        ui.label(t!("Background"));
+        changed |= ui.checkbox(&mut qr.clear, t!("Transparent")).on_hover_text(t!("Do not paint the white square behind the code. Only for light paper or artwork: dark ground does not scan")).changed();
+        ui.end_row();
+    });
+    changed
 }
 
 /// 表示マークの絵を、素材から引く（素材の見出しか名前で。大文字と小文字は区別しない）。

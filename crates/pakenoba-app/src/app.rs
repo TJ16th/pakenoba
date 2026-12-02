@@ -624,7 +624,7 @@ struct App {
     /// レイヤーの絞り込み。
     layer_filter: layers::LayerFilter,
     /// レイヤーの欄の、小さな絵（行の番号と、柄か（0）マスクか（1））。
-    thumbs: std::collections::HashMap<(usize, u8), (Vec<u8>, egui::TextureHandle)>,
+    thumbs: std::collections::HashMap<(usize, u8), (String, egui::TextureHandle)>,
     /// 立体の表示を平行投影で見る（遠近を付けない）。
     ortho: bool,
     /// はじめの画面（ホーム）を出している。

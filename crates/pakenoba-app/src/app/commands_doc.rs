@@ -165,7 +165,7 @@ fn shrink(w: usize, h: usize, rgba: &[u8], max: usize) -> (usize, usize, Vec<u8>
 
 /// 表示枠の設定の JSON。
 pub(super) fn slot_json(slot: &pakenoba_core::info::InfoSlot) -> Value {
-    json!({ "fields": slot.fields, "title": slot.title, "font": slot.font, "text_size": slot.size, "min_size": slot.min_size, "frame": slot.frame, "mark_size": slot.mark_size, "color": hex(slot.color), "fill": slot.fill.map(hex), "head_fill": slot.head_fill.map(hex), "title_fill": slot.title_fill.map(hex), "label_width": slot.label_width })
+    json!({ "fields": slot.fields, "title": slot.title, "font": slot.font, "text_size": slot.size, "min_size": slot.min_size, "frame": slot.frame, "mark_size": slot.mark_size, "color": hex(slot.color), "fill": slot.fill.map(hex), "head_fill": slot.head_fill.map(hex), "title_fill": slot.title_fill.map(hex), "label_width": slot.label_width, "qr": { "size": slot.qr.size, "ecc": slot.qr.ecc.code(), "version": slot.qr.version, "clear": slot.qr.clear } })
 }
 
 /// 表示枠の設定に、引数の値を重ねる。
@@ -205,6 +205,24 @@ fn merge_slot(mut slot: pakenoba_core::info::InfoSlot, args: &Value) -> Result<p
             _ if v.is_null() || v.as_str() == Some("auto") => None,
             _ => return Err(t!("\"label_width\" is a width in mm, or \"auto\"").to_owned()),
         };
+    }
+    // QR コード: 1 辺（mm、null か "auto" で自動）、誤り訂正（L、M、Q、H）、型番（0 で自動、1〜40）、地を塗らない。
+    if let Some(v) = args.get("qr_size") {
+        let range = pakenoba_core::info::QR_SIZE;
+        slot.qr.size = match v.as_f64() {
+            Some(s) if s.is_finite() => Some((s as f32).clamp(*range.start(), *range.end())),
+            _ if v.is_null() || v.as_str() == Some("auto") => None,
+            _ => return Err(t!("\"qr_size\" is a size in mm, or \"auto\"").to_owned()),
+        };
+    }
+    if let Some(v) = args.get("qr_ecc").and_then(Value::as_str) {
+        slot.qr.ecc = pakenoba_core::info::QrEcc::from_code(v).ok_or_else(|| t!("\"qr_ecc\" is L, M, Q or H").to_owned())?;
+    }
+    if let Some(v) = args.get("qr_version").and_then(Value::as_u64) {
+        slot.qr.version = v.min(40) as u8;
+    }
+    if let Some(v) = args.get("qr_clear").and_then(Value::as_bool) {
+        slot.qr.clear = v;
     }
     // 塗り（null か "none" で塗らない）。
     for (key, value) in [("fill", &mut slot.fill), ("head_fill", &mut slot.head_fill), ("title_fill", &mut slot.title_fill)] {

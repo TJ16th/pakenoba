@@ -460,8 +460,9 @@ impl App {
             use pakenoba_core::material::FinishKind;
             // 小さな絵: もとの柄の形を、加工の色と光沢で塗ったもの。右下に、加工の印を小さく添える。
             let thumb = egui::Rect::from_center_size(egui::pos2(x + THUMB_PT / 2.0, cy), egui::vec2(THUMB_PT, THUMB_PT));
-            let pixels = finish_thumb(self.finish_link(index).map(|l| &self.decals[l]), finish.kind, finish.foil);
-            let id = self.thumb_texture(ui.ctx(), (index, 2), pixels);
+            let (kind, foil, link) = (finish.kind, finish.foil, self.finish_link(index));
+            let sign = format!("{kind:?}{foil:?}{}", link.map(|l| crate::paint::item_key(&self.decals[l])).unwrap_or_default());
+            let id = self.thumb_texture(ui.ctx(), (index, 2), sign, |app| finish_thumb(link.map(|l| &app.decals[l]), kind, foil));
             painter.image(id, thumb, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
             let badge = egui::Rect::from_center_size(thumb.right_bottom() - egui::vec2(4.0, 4.0), egui::vec2(13.0, 13.0));
             painter.rect_filled(badge, 3.0, egui::Color32::from_gray(30));
@@ -1374,13 +1375,14 @@ impl App {
                 r
             }
             _ => {
-                let pixels = picture_thumb(&self.decals[index]);
-                let id = self.thumb_texture(ui.ctx(), (index, 0), pixels);
+                let sign = self.thumb_sign(index);
+                let id = self.thumb_texture(ui.ctx(), (index, 0), sign, |app| picture_thumb(&app.decals[index]));
                 let r = ui.put(rect, egui::Image::new((id, rect.size())).sense(egui::Sense::click()));
                 ui.painter().rect_stroke(rect, 0.0, egui::Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color), egui::StrokeKind::Outside);
                 // カーソルを乗せると、大きな絵と、素材の名前とタグを出す。
                 if r.hovered() {
-                    let big = self.thumb_texture(ui.ctx(), (index, 3), picture_thumb_at(&self.decals[index], PREVIEW_PX));
+                    let sign = self.thumb_sign(index);
+                    let big = self.thumb_texture(ui.ctx(), (index, 3), sign, |app| picture_thumb_at(&app.decals[index], PREVIEW_PX));
                     let about = self.asset_of(&self.decals[index].picture).map(|a| (self.assets[a].name.clone(), self.assets[a].stored.as_ref().map(|s| s.tags.join("、")).unwrap_or_default()));
                     return r.on_hover_ui(|ui| {
                         ui.add(egui::Image::new((big, egui::vec2(PREVIEW_PX as f32, PREVIEW_PX as f32))));
@@ -1399,8 +1401,8 @@ impl App {
 
     /// 行のマスクの小さな絵を、`rect` に置く。
     fn mask_thumb(&mut self, ui: &mut egui::Ui, index: usize, rect: egui::Rect) -> egui::Response {
-        let pixels = mask_thumb_pixels(&self.decals[index]);
-        let id = self.thumb_texture(ui.ctx(), (index, 1), pixels);
+        let sign = crate::paint::item_key(&self.decals[index]);
+        let id = self.thumb_texture(ui.ctx(), (index, 1), sign, |app| mask_thumb_pixels(&app.decals[index]));
         let r = ui.put(rect, egui::Image::new((id, rect.size())).sense(egui::Sense::click()));
         if self.decals[index].layer.mask.as_ref().is_some_and(|m| !m.enabled) {
             // 使っていないマスクには、赤いばつ（Photoshop と同じ）。
@@ -1411,22 +1413,31 @@ impl App {
         r.on_hover_text(t!("Layer mask. Click to paint on it with the brush, Shift+click to switch it off or on. Right-click for more"))
     }
 
-    /// 小さな絵のテクスチャ。中身が変わったときだけ作り直す。
-    fn thumb_texture(&mut self, ctx: &egui::Context, key: (usize, u8), pixels: Vec<u8>) -> egui::TextureId {
+    /// 柄の小さな絵の目印（柄か、調整の結果が変わったら変わる）。
+    fn thumb_sign(&self, index: usize) -> String {
+        format!("{}|{}", crate::paint::item_key(&self.decals[index]), crate::effects::generation())
+    }
+
+    /// 小さな絵のテクスチャ。目印 `sign` が変わったときだけ、`make` で描き直す（毎回の描画で描かない）。
+    fn thumb_texture(&mut self, ctx: &egui::Context, key: (usize, u8), sign: String, make: impl FnOnce(&Self) -> Vec<u8>) -> egui::TextureId {
+        if let Some((old, tex)) = self.thumbs.get(&key)
+            && *old == sign
+        {
+            return tex.id();
+        }
+        let pixels = make(self);
         let side = ((pixels.len() / 4) as f32).sqrt().round() as usize;
-        let image = || egui::ColorImage::from_rgba_unmultiplied([side, side], &pixels);
+        let image = egui::ColorImage::from_rgba_unmultiplied([side, side], &pixels);
         match self.thumbs.get_mut(&key) {
             Some((old, tex)) => {
-                if *old != pixels {
-                    tex.set(image(), egui::TextureOptions::LINEAR);
-                    *old = pixels.clone();
-                }
+                tex.set(image, egui::TextureOptions::LINEAR);
+                *old = sign;
                 tex.id()
             }
             None => {
-                let tex = ctx.load_texture(format!("layer-thumb-{}-{}", key.0, key.1), image(), egui::TextureOptions::LINEAR);
+                let tex = ctx.load_texture(format!("layer-thumb-{}-{}", key.0, key.1), image, egui::TextureOptions::LINEAR);
                 let id = tex.id();
-                self.thumbs.insert(key, (pixels, tex));
+                self.thumbs.insert(key, (sign, tex));
                 id
             }
         }

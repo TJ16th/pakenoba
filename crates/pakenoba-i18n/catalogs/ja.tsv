@@ -1995,3 +1995,21 @@ blend	Color	カラー
 	Record performance	動作の重さを記録する
 	Recording performance to {}	動作の重さを {} に記録しています
 	Stopped recording performance.	動作の重さの記録を止めました。
+	"qr_ecc" is L, M, Q or H	"qr_ecc" は L、M、Q、H のどれかです
+	"qr_size" is a size in mm, or "auto"	"qr_size" は mm の大きさか "auto" です
+	Auto (fewest)	自動（いちばん少なく）
+	Do not paint the white square behind the code. Only for light paper or artwork: dark ground does not scan	コードの後ろの白い四角を塗りません。明るい紙や絵の上だけで使います（暗い地では読み取れません）
+	Dots	ドットの数
+	Error correction	誤り訂正
+	Fit the value column, up to 25 mm	値の列の幅に合わせます（25 mm まで）
+	H (30 %)	H（30 %）
+	How much of the code can be dirty or missing and still read. Higher needs more dots	コードがどれだけ汚れたり欠けたりしても読めるか。高いほど、ドットが増えます
+	L (7 %)	L（7 %）
+	M (15 %)	M（15 %）
+	More dots read the same text but each dot is smaller. If the text does not fit, more are used	ドットを増やしても中身は同じで、1 つのドットが小さくなります。文字が入りきらなければ、入る数まで増やします
+	One side, including the white margin around the code	まわりの白い余白を含めた 1 辺
+	Q (25 %)	Q（25 %）
+	QR size	QR の大きさ
+	The QR code ({:.1} mm) is wider than the value column ({:.1} mm). Make the block wider or the code smaller.	QR コード（{:.1} mm）が値の列（{:.1} mm）より大きいです。枠を広げるか、コードを小さくしてください。
+	{n} × {n} (version {v})	{n} × {n}（型番 {v}）
+	{n} × {n} dots, one dot ≈ {m:.2} mm	{n} × {n} ドット、1 ドット ≈ {m:.2} mm

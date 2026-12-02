@@ -160,9 +160,9 @@ fn plan(fonts: &mut Fonts, slot: &InfoSlot, rows: &[&InfoField], marks: &HashMap
                     content = content.max(h);
                 }
             },
-            FieldKind::Qr if !row.value.trim().is_empty() => match pakenoba_core::info::qr(&row.value) {
+            FieldKind::Qr if !row.value.trim().is_empty() => match pakenoba_core::info::qr_with(&row.value, &slot.qr) {
                 Ok(code) => {
-                    let h = qr_modules(&mut draws, &mut notes, &code, value_x, top + pad, value_w);
+                    let h = qr_modules(&mut draws, &mut notes, &code, &slot.qr, value_x, top + pad, value_w);
                     content = content.max(h);
                 }
                 Err(e) => notes.push(format!("{}: {e}", row.label.trim())),
@@ -198,15 +198,26 @@ fn plan(fonts: &mut Fonts, slot: &InfoSlot, rows: &[&InfoField], marks: &HashMap
     Ok(Plan { height: y, label_col: if has_labels { pad + label_w + gap / 2.0 } else { 0.0 }, draws, notes })
 }
 
-/// QR コードを (x, y) から、幅 `width` に収めて置き、高さ（mm）を返す。モジュールは 0.5 mm まで、全体は 25 mm まで。
-fn qr_modules(draws: &mut Vec<Draw>, notes: &mut Vec<String>, code: &pakenoba_core::info::Qr, x: f32, y: f32, width: f32) -> f32 {
+/// QR コードを (x, y) から置き、高さ（mm）を返す。大きさが自動なら、幅 `width` に収め、モジュールは 0.5 mm まで、全体は 25 mm まで。
+/// 決めた大きさなら、その大きさ（列からはみ出すときは知らせる）。`style.clear` なら、地を白く塗らない。
+fn qr_modules(draws: &mut Vec<Draw>, notes: &mut Vec<String>, code: &pakenoba_core::info::Qr, style: &pakenoba_core::info::QrStyle, x: f32, y: f32, width: f32) -> f32 {
     let total = (code.size + 2 * pakenoba_core::info::QR_QUIET) as f32;
-    let module = (width / total).min(0.5).min(25.0 / total);
+    let module = match style.size {
+        Some(side) => {
+            if side > width + 0.01 {
+                notes.push(t!("The QR code ({:.1} mm) is wider than the value column ({:.1} mm). Make the block wider or the code smaller.", side, width));
+            }
+            side / total
+        }
+        None => (width / total).min(0.5).min(25.0 / total),
+    };
     if module < 0.25 {
         notes.push(t!("The QR code modules are {:.2} mm; 0.25 mm or more scans more reliably. Make the info block wider or shorten the text.", module));
     }
     let side = total * module;
-    draws.push(Draw::White(Rect::new(x as f64, y as f64, (x + side) as f64, (y + side) as f64)));
+    if !style.clear {
+        draws.push(Draw::White(Rect::new(x as f64, y as f64, (x + side) as f64, (y + side) as f64)));
+    }
     let origin = [x + pakenoba_core::info::QR_QUIET as f32 * module, y + pakenoba_core::info::QR_QUIET as f32 * module];
     // 行ごとに、続いた黒いモジュールを 1 つの四角にまとめ、全体を 1 つの形として塗る（行のつなぎ目に隙間が出ないように）。
     let mut path = BezPath::new();

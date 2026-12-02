@@ -89,6 +89,8 @@ pub(super) fn same_picture(a: &Picture, b: &Picture) -> bool {
 
 /// 一覧の絵の、もとの大きさ（px）。大きく見るときにも使うので、多めに取る。
 const THUMB_PX: usize = 256;
+/// 1 回の描画で、素材の一覧の絵を作ってよい時間。
+const THUMB_BUDGET: std::time::Duration = std::time::Duration::from_millis(12);
 
 impl App {
     /// その素材を、箱で何か所に使っているか。
@@ -171,15 +173,32 @@ impl App {
     }
 
     /// 一覧に出す絵。初めて出すときに作る。
+    /// 1 回の描画で作るのは `THUMB_BUDGET` の間だけ（素材の多い案件で、欄を開いたときに止まらないように）。
+    /// 間に合わなかった絵は、空のマスで出しておき、次の描画で作る。
     pub(super) fn thumb(&mut self, ctx: &egui::Context, index: usize) -> egui::TextureId {
+        thread_local! {
+            /// この描画の番号と、絵を作るのに使った時間。
+            static SPENT: std::cell::Cell<(u64, std::time::Duration)> = const { std::cell::Cell::new((u64::MAX, std::time::Duration::ZERO)) };
+            static BLANK: std::cell::RefCell<Option<egui::TextureHandle>> = const { std::cell::RefCell::new(None) };
+        }
         let asset = &mut self.assets[index];
-        asset
-            .thumb
-            .get_or_insert_with(|| {
-                let image = egui::ColorImage::from_rgba_unmultiplied([THUMB_PX, THUMB_PX], &thumbnail(&asset.picture, asset.size, THUMB_PX));
-                ctx.load_texture(format!("asset-{index}"), image, egui::TextureOptions::LINEAR)
-            })
-            .id()
+        if let Some(thumb) = &asset.thumb {
+            return thumb.id();
+        }
+        let pass = ctx.cumulative_pass_nr();
+        let (seen, spent) = SPENT.get();
+        let spent = if seen == pass { spent } else { std::time::Duration::ZERO };
+        if spent > THUMB_BUDGET {
+            ctx.request_repaint();
+            return BLANK.with_borrow_mut(|blank| blank.get_or_insert_with(|| ctx.load_texture("asset-blank", egui::ColorImage::filled([1, 1], egui::Color32::TRANSPARENT), egui::TextureOptions::LINEAR)).id());
+        }
+        let t = std::time::Instant::now();
+        let image = egui::ColorImage::from_rgba_unmultiplied([THUMB_PX, THUMB_PX], &thumbnail(&asset.picture, asset.size, THUMB_PX));
+        let thumb = ctx.load_texture(format!("asset-{index}"), image, egui::TextureOptions::LINEAR);
+        SPENT.set((pass, spent + t.elapsed()));
+        let id = thumb.id();
+        asset.thumb = Some(thumb);
+        id
     }
 
     /// 素材 1 つぶんのマス。クリックで選ぶ（置かない）。ドラッグで、箱や展開図へ運ぶ。

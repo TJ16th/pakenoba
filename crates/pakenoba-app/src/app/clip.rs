@@ -19,10 +19,13 @@ use super::App;
 use super::assets::Asset;
 use crate::paint::{Picture, Placed};
 
+/// 取ったレイヤー 1 つ。柄と、置いた面の名前、面の大きさ（mm）、面の「上」の向き（`Surface::up`）。
+type Taken = (Placed, String, [f32; 2], f32);
+
 /// 取ったレイヤー。
 pub(super) struct Clip {
-    /// 取った順（下から上）。面の名前と、置いた面の大きさ（mm）。
-    layers: Vec<(Placed, String, [f32; 2])>,
+    /// 取った順（下から上）。
+    layers: Vec<Taken>,
     /// 画像の柄が使っている素材。
     assets: Vec<Asset>,
     /// 取ったレイヤーにつないだ加工。
@@ -65,13 +68,14 @@ impl App {
             {
                 assets.push(copy_asset(&self.assets[a]));
             }
-            layers.push((placed, panel, room));
+            let up = self.surface.up(placed.decal.panel, placed.back);
+            layers.push((placed, panel, room, up));
         }
-        let ids: Vec<u32> = layers.iter().map(|(p, _, _)| p.layer.id).collect();
+        let ids: Vec<u32> = layers.iter().map(|(p, ..)| p.layer.id).collect();
         let finishes = self.finishes.iter().filter(|f| ids.contains(&f.link)).cloned().collect();
         let info = self.effective_info();
         let mut fields: Vec<InfoField> = Vec::new();
-        for (placed, _, _) in &layers {
+        for (placed, ..) in &layers {
             if let Picture::Info(art) = &placed.picture {
                 for f in art.slot.pick(&info) {
                     if !fields.iter().any(|x| x.key == f.key) {
@@ -135,15 +139,31 @@ impl App {
         let fallback = self.largest_face();
         let start = self.decals.len();
         let mut old_ids = Vec::new();
-        for (placed, panel, room) in &clip.layers {
+        for (placed, panel, room, up) in &clip.layers {
             let mut placed = placed.clone();
             old_ids.push(placed.layer.id);
             placed.layer.id = 0;
             match self.template.panels.iter().position(|p| p.name == panel.as_str()) {
-                Some(i) => placed.decal.panel = i,
+                Some(i) => {
+                    placed.decal.panel = i;
+                    // 型が違うと、同じ名前の面でも、展開図での向きが違うことがある（差し込み箱とゲーブル型の天面など）。
+                    // 箱の上で同じ向きに見えるように、面の「上」の違いだけ回し、面の中の位置も回す。
+                    let turn = self.surface.up(i, placed.back) - up;
+                    if turn.abs() > 1e-4 {
+                        let here = self.panel_size(i);
+                        let (s, c) = turn.sin_cos();
+                        let d = [(placed.decal.at[0] - 0.5) * room[0], (placed.decal.at[1] - 0.5) * room[1]];
+                        let d = [d[0] * c - d[1] * s, d[0] * s + d[1] * c];
+                        placed.decal.at = [(0.5 + d[0] / here[0].max(1e-3)).clamp(0.0, 1.0), (0.5 + d[1] / here[1].max(1e-3)).clamp(0.0, 1.0)];
+                        placed.decal.angle += turn;
+                    }
+                }
                 None => {
+                    // 同じ名前の面がなければ、いちばん大きい面の中央へ。向きは、面の「上」に合わせ直す
+                    // （差し込み箱の上のフタ（上が逆向き）から、ゲーブル型の正面へ移るときなど）。
                     placed.decal.panel = fallback;
                     placed.decal.at = [0.5, 0.5];
+                    placed.decal.angle += self.surface.up(fallback, placed.back) - up;
                 }
             }
             // 面より大きければ、縦横の比を保って収める（面の 95 %）。
@@ -281,5 +301,51 @@ mod tests {
         // 元のタブへ戻ると、元の案件はそのまま。
         assert!(app.switch_tab(0));
         assert_eq!(app.decals.len(), source);
+    }
+
+    #[test]
+    fn ベクターのレイヤーも複製できる() {
+        let dir = std::env::temp_dir().join(format!("pakenoba-clip-vector-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let svg = dir.join("丸.svg");
+        std::fs::write(&svg, r##"<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="20mm" viewBox="0 0 40 20"><circle cx="10" cy="10" r="8" fill="#c81e28"/></svg>"##).unwrap();
+        let mut app = super::App::new(&super::super::Initial::default());
+        app.new_now();
+        app.add_image(&svg);
+        let n = app.decals.len();
+        assert!(matches!(app.decals[n - 1].picture, crate::paint::Picture::Image { vector: true, .. }), "{:?}", app.decals[n - 1].picture.label());
+        app.select_only(Some(n - 1));
+        assert_eq!(app.copy_layers(), 1);
+        assert_eq!(app.paste_layers(), 1, "同じタブ");
+        assert!(app.open_tab());
+        app.new_now();
+        assert_eq!(app.paste_layers(), 1, "ほかのタブ");
+        let last = app.decals.last().unwrap();
+        assert!(matches!(last.picture, crate::paint::Picture::Image { vector: true, .. }));
+        assert!(app.asset_of(&last.picture).is_some(), "素材もいっしょに");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn 型の違う箱へ_面の上の向きをそろえて貼る() {
+        let mut app = super::App::new(&super::super::Initial::default());
+        app.new_now();
+        // 差し込み箱の上のフタに、箱の上でまっすぐ立つ向きで置く。
+        let lid = app.template.panels.iter().position(|p| p.name == "上のフタ").unwrap();
+        let up = app.surface.up(lid, false);
+        assert!(up.abs() > 3.0, "上のフタは、展開図では逆さ");
+        app.run_command("person", "decal.add", json!({ "builtin": "logo", "panel": "上のフタ" })).unwrap();
+        let last = app.decals.len() - 1;
+        app.decals[last].decal.angle = up;
+        app.select_only(Some(last));
+        assert_eq!(app.copy_layers(), 1);
+        assert!(app.open_tab());
+        app.new_now();
+        app.run_command("person", "shape.set", json!({ "kind": "gable" })).unwrap();
+        assert_eq!(app.paste_layers(), 1);
+        let pasted = app.decals.last().unwrap();
+        let want = app.surface.up(pasted.decal.panel, false);
+        let diff = (pasted.decal.angle - want).rem_euclid(std::f32::consts::TAU);
+        assert!(!(1e-3..=std::f32::consts::TAU - 1e-3).contains(&diff), "貼った先でも、まっすぐ立つ（{} と {}）", pasted.decal.angle, want);
     }
 }
