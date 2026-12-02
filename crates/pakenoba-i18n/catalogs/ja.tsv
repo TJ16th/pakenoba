@@ -1552,7 +1552,7 @@ blend	Color	カラー
 	Justify	両端揃え
 	Spread each line to both edges of the wrap width (the last line stays left)	各行を、折り返す幅の両端までそろえます（最後の行は左揃え）
 	Character width	文字の幅
-	100% is normal. Less makes the characters narrower (condensed), as is common in labels	100% がふつう。小さくすると字が細長く（長体に）なります。表示の欄でよく使います
+	100% is normal. Less makes the characters narrower (condensed), as is common in labels	100% がふつう。小さくすると字が細長く（長体に）なります。ラベルでよく使います
 	Wrap width	折り返す幅
 	Wrap the text at a fixed width, keeping line-break rules (kinsoku)	決めた幅で折り返します（行頭・行末の禁則を守ります）
 	Variant {}	バリエーション {}
@@ -1587,59 +1587,59 @@ blend	Color	カラー
 	A {} barcode has {} digits ({} without the check digit), not {}	{} のバーコードは {} 桁です（チェックディジットなしで {} 桁）。{} 桁ではありません
 	Add a field	項目を追加
 	Add fields from a template	ひな形から項目を追加
-	Added product information fields	表示データの項目の追加
-	All fields, in order	すべての項目（表示データの順）
+	Added product information fields	ラベルの項目の追加
+	All fields, in order	すべての項目（ラベルの内容の順）
 	Appliance (EU product safety)	家電（EU 向け・製品安全）
 	Appliance (Japan)	家電（日本向け）
 	Areas on the package where the product information goes.	パッケージの上で、製品の情報を入れる場所です。
 	Back to the shared value	共通の値に戻す
-	Changed an info block	表示枠の編集
-	Changed the product information	表示データの編集
+	Changed an info block	ラベル枠の編集
+	Changed the product information	ラベルの内容の編集
 	Contact	問い合わせ先
 	Country of origin	原産国
 	Edit the contents…	中身を編集…
-	Enter the product information here. Info blocks on the package show it.	ここに製品の情報を入れます。パッケージの表示枠に、この内容が入ります。
+	Enter the product information here. Info blocks on the package show it.	ここに製品の情報を入れます。パッケージのラベル枠に、この内容が入ります。
 	Fields in this block	この枠に入れる項目
 	Frame and row lines	枠線と行の区切り線
 	Give a label or a key	見出しか、項目の名前を指定してください
 	Import CSV…	CSV を読み込む…
-	Imported product information	表示データの流し込み
+	Imported product information	ラベルの内容の流し込み
 	Imported {} value(s)	{} 個の値を入れました
-	Info block	表示枠
-	Info blocks	表示枠
-	Info field "{}" has a name that cannot be used, so it was removed	表示データの項目「{}」は、使えない名前なので外しました
-	Info field "{}" is a kind this version does not know ("{}"), so it was made text	表示データの項目「{}」は、この版で知らない種類（{}）なので、文字にしました
-	Info	表示
+	Info block	ラベル枠
+	Info blocks	ラベル枠
+	Info field "{}" has a name that cannot be used, so it was removed	ラベルの項目「{}」は、使えない名前なので外しました
+	Info field "{}" is a kind this version does not know ("{}"), so it was made text	ラベルの項目「{}」は、この版で知らない種類（{}）なので、文字にしました
+	Info	ラベル
 	JAN code	JAN コード
 	Label	見出し
-	Layer {} is not an info block	レイヤー {} は表示枠ではありません
+	Layer {} is not an info block	レイヤー {} はラベル枠ではありません
 	Made smaller to fit: {:.2} mm (≈ {:.1} pt)	入るように縮めました: {:.2} mm（約 {:.1} pt）
 	Manufacturer / seller	製造・販売元
 	New field	新しい項目
 	No fields yet. Add fields from a template, or add them one by one.	まだ項目がありません。ひな形から足すか、1 つずつ足してください。
-	No info blocks yet.	まだ表示枠がありません。
+	No info blocks yet.	まだラベル枠がありません。
 	Number (the check digit is added when left out)	番号（チェックディジットは、省けば足します）
-	Opens the Info step, where the product information is entered	製品の情報を入れる「表示」の工程を開きます
-	Place an info block	表示枠を置く
-	Placed an info block	表示枠の配置
+	Opens the Info step, where the product information is entered	製品の情報を入れる「ラベル」の工程を開きます
+	Place an info block	ラベル枠を置く
+	Placed an info block	ラベル枠の配置
 	Printed as {}	{} として印刷します
-	Product information	表示データ
+	Product information	ラベルの内容
 	Product	品名
 	Rating	定格
 	Remove this field	この項目を削除
-	Removed a product information field	表示データの項目の削除
+	Removed a product information field	ラベルの項目の削除
 	Showing the shared values. Pick a variant at the top to change its values only.	共通の値を表示しています。上でバリエーションを選ぶと、その値だけを変えられます。
 	Smallest size	最小の大きさ
 	Text size	文字の大きさ
 	The barcode number is empty	バーコードの番号が空です
 	The check digit of {} should be {}	{} のチェックディジットは {} のはずです
-	The color of info block {number} cannot be read, so it was made black	表示枠 {number} の色が読めないので、黒にしました
-	The contents do not fit even at the smallest text size ({:.2} mm). Make the info block larger or shorten the contents.	最小の文字の大きさ（{:.2} mm）にしても入りません。表示枠を大きくするか、中身を短くしてください。
+	The color of info block {number} cannot be read, so it was made black	ラベル枠 {number} の色が読めないので、黒にしました
+	The contents do not fit even at the smallest text size ({:.2} mm). Make the info block larger or shorten the contents.	最小の文字の大きさ（{:.2} mm）にしても入りません。ラベル枠を大きくするか、中身を短くしてください。
 	The field's name, used by import and AI	項目の名前（流し込みと AI が使います）
 	The file has no rows	ファイルに行がありません
 	The size it is set at when it fits	入るときは、この大きさで組みます
 	The value of "{key}" is text	「{key}」の値は文字です
-	The {} barcode is {:.0}% of its normal size (the smallest allowed is 80%). Make the info block wider.	{} のバーコードが標準の {:.0}% です（決まりでは 80% まで）。表示枠を広げてください。
+	The {} barcode is {:.0}% of its normal size (the smallest allowed is 80%). Make the info block wider.	{} のバーコードが標準の {:.0}% です（決まりでは 80% まで）。ラベル枠を広げてください。
 	There is already a field "{k}"	項目「{k}」はもうあります
 	There is no field "{key}" (see info.get)	項目「{key}」はありません（info.get で確かめてください）
 	Title	表題
@@ -1657,14 +1657,14 @@ blend	Color	カラー
 	 (inside)	（内側）
 	Approval	承認
 	Changes from the shared design	共通からの変更
-	Check the contents, the information and the marks, then sign. The red frames and numbers show what differs from the shared design.	中身、表示、マークを確かめて、署名してください。赤い枠と番号は、共通と違うところです。
+	Check the contents, the information and the marks, then sign. The red frames and numbers show what differs from the shared design.	中身、ラベル、マークを確かめて、署名してください。赤い枠と番号は、共通と違うところです。
 	Could not save the proof sheets: {e}	校正紙を保存できませんでした: {e}
 	Date	日付
 	Differences	違い
 	Draw as	描き方
 	Layers shown, hidden or replaced only in that variant	そのバリエーションだけで、表示・非表示や中身を変えたレイヤー
 	Made with PAKENOBA. This sheet is for checking; it is not production data and does not guarantee colors, die-cutting or print positions.	PAKENOBA で作成。確認のための紙です。製造用のデータではなく、色、抜き、刷る位置を保証するものではありません。
-	Makes one landscape page per variant: the dieline with what differs marked in red, the product information, the list of changes and boxes to sign. Print it, or send it for checking.	バリエーションごとに横長の 1 ページを作ります。展開図（違うところを赤で）、表示データ、変更の一覧、署名の欄。刷るか、確認に回してください。
+	Makes one landscape page per variant: the dieline with what differs marked in red, the product information, the list of changes and boxes to sign. Print it, or send it for checking.	バリエーションごとに横長の 1 ページを作ります。展開図（違うところを赤で）、ラベルの内容、変更の一覧、署名の欄。刷るか、確認に回してください。
 	None. This variant is the same as the shared design.	ありません。このバリエーションは共通と同じです。
 	Proof sheet	校正紙
 	Proof: {}	校正紙: {}
@@ -1684,9 +1684,9 @@ blend	Color	カラー
 	proof	校正紙
 	shown	表示
 	variants	バリエーション
-	{} layer(s) and {} info value(s) differ from the shared design	共通と違う: レイヤー {} 個、表示データの値 {} 個
+	{} layer(s) and {} info value(s) differ from the shared design	共通と違う: レイヤー {} 個、ラベルの内容の値 {} 個
 	{} variant(s): {}	バリエーション {} 個: {}
-	◆ Info values for this variant: {}	◆ このバリエーションだけの表示データの値: {} 個
+	◆ Info values for this variant: {}	◆ このバリエーションだけのラベルの内容の値: {} 個
 	Variants side by side	バリエーションを並べる
 	Proof sheets (PDF)	校正紙（PDF）
 	PNG · all in one picture	PNG · 1 枚に並べる
@@ -1704,7 +1704,7 @@ blend	Color	カラー
 	Not in the assets. Add the official artwork to the assets with this name.	素材にありません。公式の絵を、この名前で素材に足してください。
 	PAKENOBA does not include these marks: their exact shapes come from the official artwork, and most may only be used on products that meet the rules. Download them, then drop them into the window to add them to the assets.	これらのマークは PAKENOBA に入れていません。正しい形は公式の絵で決まり、多くは決まりを満たした製品にだけ付けられるためです。入手して、ウィンドウに落とせば素材に入ります。
 	QR code	QR コード
-	The QR code modules are {:.2} mm; 0.25 mm or more scans more reliably. Make the info block wider or shorten the text.	QR コードの 1 マスが {:.2} mm です。0.25 mm 以上あると読み取りやすくなります。表示枠を広げるか、文字を短くしてください。
+	The QR code modules are {:.2} mm; 0.25 mm or more scans more reliably. Make the info block wider or shorten the text.	QR コードの 1 マスが {:.2} mm です。0.25 mm 以上あると読み取りやすくなります。ラベル枠を広げるか、文字を短くしてください。
 	The QR code text is empty	QR コードの文字が空です
 	The height of the marks in this block. Each mark has its own minimum (CE: 5 mm)	この枠のマークの高さ。マークごとに最小の大きさがあります（CE は 5 mm）
 	The mark "{}" is not in the assets. Add the official artwork to the assets with this name.	マーク「{}」が素材にありません。公式の絵を、この名前で素材に足してください。
@@ -1720,9 +1720,9 @@ blend	Color	カラー
 	識別表示（プラ、紙）、小形二次電池	識別表示（プラ、紙）、小形二次電池
 	A series groups several packages (sizes, flavours, a product line) and shares information such as the company, contacts and common notes. Values set in the series are used by every package in it; a package can still set its own.	シリーズは、いくつものパッケージ（サイズ違い、味違い、製品のラインナップ）を束ね、事業者、問い合わせ先、共通の注意書きなどの情報を共有します。シリーズで決めた値は、入っているすべてのパッケージで使われます。パッケージごとに値を変えることもできます。
 	Back to the series value	シリーズの値に戻す
-	Changed the series information	シリーズの表示データの編集
+	Changed the series information	シリーズのラベルの内容の編集
 	Choose a series	シリーズを選ぶ
-	Copy of the series information from {}	{} のシリーズの表示データの写し
+	Copy of the series information from {}	{} のシリーズのラベルの内容の写し
 	Could not save {}: {e}	{} を保存できませんでした: {e}
 	Every package in the series will use this value	シリーズのすべてのパッケージが、この値を使います
 	Find the series file…	シリーズのファイルを探す…
@@ -1750,17 +1750,17 @@ blend	Color	カラー
 	Series: {}	シリーズ: {}
 	Takes this package out of the series. The inherited values stay in the package as its own	このパッケージをシリーズから外します。受け継いでいた値は、このパッケージの値として残ります
 	The series file was not found ({}). The copy saved in this project is used.	シリーズのファイルが見つかりません（{}）。この案件に保存してある写しを使っています。
-	The series file was not found, so its information cannot be changed. Find the series file first.	シリーズのファイルが見つからないので、シリーズの表示データを変えられません。先にシリーズのファイルを探してください。
+	The series file was not found, so its information cannot be changed. Find the series file first.	シリーズのファイルが見つからないので、シリーズのラベルの内容を変えられません。先にシリーズのファイルを探してください。
 	This is not a PAKENOBA series file	パケノバのシリーズのファイルではありません
 	This is not a series file PAKENOBA can read: {e}	パケノバが読めるシリーズのファイルではありません: {e}
 	This package	このパッケージ
 	This project is not in a series	この案件はシリーズに入っていません
 	This series file was made by a newer PAKENOBA (format {}). Update PAKENOBA to open it.	このシリーズのファイルは、新しいパケノバで作られています（形式 {}）。開くには、パケノバを新しくしてください。
 	series	シリーズ
-	Edit the series information	シリーズの表示データを直す
+	Edit the series information	シリーズのラベルの内容を直す
 	Remove this field from the series	この項目をシリーズから外す
 	Save to the series	シリーズに保存
-	Saved the series information	シリーズの表示データを保存しました
+	Saved the series information	シリーズのラベルの内容を保存しました
 	These values are used by every package in the series, unless a package sets its own.	この値は、シリーズのすべてのパッケージで使われます（パッケージで値を変えていなければ）。
 	Writes the series file now. Every package in the series uses the new values	シリーズのファイルにすぐ書きます。シリーズのすべてのパッケージが、新しい値を使います
 	Choose a folder for the flat layout	平らな並べ絵を保存するフォルダを選ぶ
@@ -1781,7 +1781,7 @@ blend	Color	カラー
 	Could not find a folder to keep the images in	絵を残すフォルダが見つかりませんでした
 	Could not write {}: {e}	{} を書けませんでした: {e}
 	Describe the design first.	先にデザインの説明を書いてください。
-	English works best, but any language is fine. Keep text on the box short; small text is better put in with the info blocks.	英語がいちばん効きますが、日本語でもかまいません。箱の上の文字は短くしてください。小さな文字は表示枠で入れる方が確実です。
+	English works best, but any language is fine. Keep text on the box short; small text is better put in with the info blocks.	英語がいちばん効きますが、日本語でもかまいません。箱の上の文字は短くしてください。小さな文字はラベル枠で入れる方が確実です。
 	Generate	生成する
 	Generate artwork (GPT Image)	絵を生成（GPT Image）
 	Generate artwork with GPT Image…	GPT Image で絵を生成…
@@ -1852,17 +1852,17 @@ blend	Color	カラー
 	"{name}": the x-height of the font could not be read, so the size was not checked	「{name}」: フォントの x ハイトが読めないので、大きさを確かめていません
 	27 CCR 25602(a) and 25603 (checked 2026-11-26)	27 CCR 25602(a)・25603（2026-11-26 に確認）
 	6 pt	6 ポイント
-	Check that this field is filled in and printed in an info block	この項目が埋まっていて、表示枠に入っているかを検査する
+	Check that this field is filled in and printed in an info block	この項目が埋まっていて、ラベル枠に入っているかを検査する
 	Do not check text size	文字の大きさは確かめない
 	EU, Regulation 1169/2011 (x-height 1.2 mm / 0.9 mm)	EU 食品情報規則 1169/2011（x ハイト 1.2 mm / 0.9 mm）
 	Food Labelling Standards (Cabinet Office Ordinance No. 10 of 2015), Article 8 and Article 19 (checked 2026-11-26)	食品表示基準（平成 27 年内閣府令第 10 号）第 8 条・第 19 条（2026-11-26 に確認）
 	Japan, food labelling standard (8 pt / 5.5 pt)	日本の食品表示基準（8 ポイント / 5.5 ポイント）
-	Label check	表示の検査
-	No info block is shown on the package, so the required fields are not printed	箱に表示枠が出ていないので、必須の項目が印刷されません
+	Label check	ラベルの検査
+	No info block is shown on the package, so the required fields are not printed	箱にラベル枠が出ていないので、必須の項目が印刷されません
 	Nothing found	見つかったことはありません
 	Regulation (EU) No 1169/2011, Article 13(2) and (3), Annex IV (checked 2026-11-26)	規則 (EU) No 1169/2011 第 13 条 2・3 項、附属書 IV（2026-11-26 に確認）
 	Required	必須
-	Select this info block	この表示枠を選ぶ
+	Select this info block	このラベル枠を選ぶ
 	Smallest text	いちばん小さい文字
 	The check only points things out. The final decision is made by a person.	検査は気づいたことを知らせるだけです。最終の判断は人がします。
 	The largest surface was estimated at {largest:.0} cm², 80 cm² or more, so an x-height of 1.2 mm applies	いちばん大きい面を {largest} cm² と見積もりました。80 cm² 以上なので、x ハイト 1.2 mm を使います
@@ -1871,7 +1871,7 @@ blend	Color	カラー
 	The printable area was estimated at {printable:.0} cm² (the outer faces), over 150 cm², so 8 pt applies	表示可能面積を {printable} cm²（外側の面の合計）と見積もりました。150 cm² を超えるので、8 ポイントを使います
 	The required field "{label}" is empty	必須の項目「{label}」が空です
 	The required field "{label}" is empty in the variant "{name}"	必須の項目「{label}」が、バリエーション「{name}」で空です
-	The required field "{label}" is not in any shown info block	必須の項目「{label}」が、どの表示枠にも入っていません
+	The required field "{label}" is not in any shown info block	必須の項目「{label}」が、どのラベル枠にも入っていません
 	The text size rule "{}" is not known to this version, so text size is not checked	文字の大きさの決まり「{}」は、この版では知らないので、文字の大きさは確かめません
 	The warning must also be no smaller than the largest other consumer information on the package. Check that by eye.	警告は、箱のほかの消費者向けの情報の、いちばん大きい文字より小さくしてはいけません。目で確かめてください。
 	US California, Proposition 65 warning (6 pt)	米国カリフォルニア州 Proposition 65 の警告（6 ポイント）
@@ -1920,8 +1920,8 @@ blend	Color	カラー
 	Dieline artwork change	展開図の絵の変更
 	Dimensions change	寸法の変更
 	Edit adjustment ({})	調整の編集（{}）
-	Edit info block ({})	表示枠の編集（{}）
-	Edit product information ({})	表示データの編集（{}）
+	Edit info block ({})	ラベル枠の編集（{}）
+	Edit product information ({})	ラベルの内容の編集（{}）
 	Edit shape ({})	図形の編集（{}）
 	Edit text ({})	文字の編集（{}）
 	Edit {kind} ({name})	{kind}の変更（{name}）
@@ -1935,7 +1935,7 @@ blend	Color	カラー
 	New variant ({name})	バリエーションの追加（{name}）
 	New {kind} ({name})	{kind}の追加（{name}）
 	Place ({})	配置（{}）
-	Product information fields	表示データの項目の変更
+	Product information fields	ラベルの項目の変更
 	Rename layer	レイヤー名の変更
 	Repeat pattern	繰り返し
 	Replace image ({})	画像の差し替え（{}）
