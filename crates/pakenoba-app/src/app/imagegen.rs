@@ -624,6 +624,7 @@ mod tests {
         }
         let folder = app.imagegen.folder.clone().unwrap();
         assert!(folder.starts_with(home.join("tea_ai")) && folder.join("candidate-2.png").exists());
+        let before = app.decals.len();
         app.apply_candidate(1);
         // 貼るのは別のスレッドで。終わるまで待つ。
         let started = Instant::now();
@@ -634,15 +635,17 @@ mod tests {
         }
         assert_eq!(app.imagegen.error, None);
         assert_eq!(app.imagegen.applied, Some(1));
-        let base = app.bases[0].as_ref().expect("展開図の絵になる");
-        let frame = crate::art::Frame::of(&app.template, 2.0, 0.0);
-        let fitted = base.fitted(&app.template, frame);
+        // 面ごとのレイヤーになる。展開図に描くと、正面の中ほどは緑。
+        let frame = crate::art::Frame::screen(&app.template);
+        let mut fitted = vec![0u8; frame.w * frame.h * 4];
+        crate::paint::paint(&app.surface, &app.template, &app.decals[..app.decals.len() - before], crate::paint::Marks::default(), false, crate::paint::Canvas::screen(frame.w, frame.h, &mut fitted));
         let front = app.template.panels.iter().position(|p| p.name == "正面").unwrap();
         let o = &app.template.panels[front].outline;
         let mid = [o.iter().map(|p| p[0]).sum::<f32>() / o.len() as f32, o.iter().map(|p| p[1]).sum::<f32>() / o.len() as f32];
         let [x, y] = frame.to_px(mid);
         let p = &fitted[(y as usize * frame.w + x as usize) * 4..][..4];
         assert!(p[1] > 130 && p[0] < 60, "{p:?}");
+        assert!(app.bases[0].is_none(), "展開図の絵にはしない");
         let _ = std::fs::remove_dir_all(&home);
     }
 }

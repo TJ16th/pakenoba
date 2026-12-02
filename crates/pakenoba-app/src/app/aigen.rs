@@ -16,8 +16,8 @@ use pakenoba_i18n::t;
 use serde_json::{Value, json};
 
 use super::App;
-use super::atlas::{from_atlas, to_atlas};
-use crate::art::{Frame, alpha_over, bleed_zone, build_psd, make_sheet_art_at};
+use super::atlas::to_atlas;
+use crate::art::{Frame, alpha_over, make_sheet_art_at};
 use crate::paint::{Canvas, Marks, Picture, paint};
 
 /// 並べ絵の、面のまわりの余白の下限（mm）。AI が面の端まで描けるように、少し取る。
@@ -217,9 +217,8 @@ impl App {
     /// 平らな並べ絵に描いた絵（`image`）を、面へ戻す（紙の表の展開図の絵に重ねる。元に戻せる）。戻した面の数を返す。
     pub(super) fn apply_ai_layout(&mut self, image: &Path, layout: Option<&Path>) -> Result<usize, String> {
         let work = self.prepare_ai_layout(image, layout)?;
-        let (base, faces) = work()?;
-        self.set_base(0, Some(base), true);
-        Ok(faces)
+        let art = work()?;
+        Ok(self.put_layout_layers(art))
     }
 
     /// `apply_ai_layout` と同じことを、別のスレッドで行う（大きな絵を読み、展開図へ移して PSD にするので、数秒かかる）。
@@ -250,8 +249,8 @@ impl App {
         };
         let then = self.layout_job.take().expect("貼る作業").then;
         match done {
-            Ok((base, faces)) => {
-                self.set_base(0, Some(base), true);
+            Ok(art) => {
+                let faces = self.put_layout_layers(art);
                 match then {
                     LayoutThen::Say => self.say(t!("Put the image on {faces} face(s). Press Ctrl+Z to undo.")),
                     LayoutThen::Candidate(index) => {
@@ -287,36 +286,57 @@ impl App {
             return Err(t!("The layout does not match the current box (the shape or the dimensions have changed since it was saved).").to_owned());
         }
         let tpl = (*self.template).clone();
-        let export = self.export_frame();
-        let bleed = self.output.bleed;
-        let base = self.bases[0].clone();
-        let sheet_size = [self.sheet.w, self.sheet.h];
         let image = image.to_owned();
         Ok(move || {
-        let (iw, ih, rgba) = read_image(&image)?;
-        let (want, got) = (spec.canvas.w as f32 / spec.canvas.h as f32, iw as f32 / ih as f32);
-        if (want / got - 1.0).abs() > 0.02 {
-            return Err(t!("The image is {iw} x {ih}, but the layout was {} x {}. Use an image with the same width-to-height ratio.", spec.canvas.w, spec.canvas.h));
-        }
-        // 同じ範囲を、絵の画素の数で。
-        let img_frame = Frame { ppm: spec.canvas.ppm * iw as f32 / spec.canvas.w as f32, w: iw, h: ih, ..spec.canvas };
-        let tpl = &tpl;
-        // 生成した絵は、箱全体で 1000〜4000 画素ほど。展開図へは 300 dpi までで貼れば足りる。
-        let frame = if export.dpi_value() > 300.0 { Frame::dpi(tpl, 300.0, bleed.max(0.0)) } else { export };
-        let sheet = make_sheet_art_at(tpl, frame);
-        let zone = (bleed > 0.0).then(|| bleed_zone(tpl, &sheet, bleed));
-        let placed = from_atlas(&rgba, &img_frame, &atlas, tpl, &frame, zone.as_ref());
-        let mut art = base.as_ref().map_or_else(|| vec![0u8; frame.w * frame.h * 4], |base| base.fitted(tpl, frame));
-        alpha_over(&mut art, &placed);
-        let guides = t!("{guides} (cut lines, fold lines)", guides = pakenoba_i18n::tr(crate::art::GUIDE_LAYER_PREFIX));
-        let psd = build_psd(frame.w, frame.h, frame.dpi_value(), (pakenoba_i18n::tr("Artwork"), art), Vec::new(), (guides, sheet.lines), None)?;
-        let stem = image.file_stem().map_or_else(|| t!("Generated").to_owned(), |s| s.to_string_lossy().into_owned());
-        let faces = atlas.places.len();
-        let name = t!("{stem} (on the faces).psd");
-        let file = pakenoba_core::project::Asset::new(name.clone(), psd, [0.0, 0.0], super::file::now_local());
-        let base = super::base::BaseArt::read(file, false, sheet_size).map_err(|e| t!("Could not read {name}: {e}"))?;
-        Ok((base, faces))
+            let (iw, ih, rgba) = read_image(&image)?;
+            let (want, got) = (spec.canvas.w as f32 / spec.canvas.h as f32, iw as f32 / ih as f32);
+            if (want / got - 1.0).abs() > 0.02 {
+                return Err(t!("The image is {iw} x {ih}, but the layout was {} x {}. Use an image with the same width-to-height ratio.", spec.canvas.w, spec.canvas.h));
+            }
+            // 同じ範囲を、絵の画素の数で。
+            let img_frame = Frame { ppm: spec.canvas.ppm * iw as f32 / spec.canvas.w as f32, w: iw, h: ih, ..spec.canvas };
+            let stem = image.file_stem().map_or_else(|| t!("Generated").to_owned(), |s| s.to_string_lossy().into_owned());
+            let faces = face_crops(&rgba, &img_frame, &atlas, &tpl)?;
+            Ok(LayoutArt { stem, faces })
         })
+    }
+
+    /// 面ごとに切り出した絵を、面ごとのレイヤーにして、1 つのグループにまとめる（いちばん下に置く。元に戻すのは 1 回ぶん）。
+    /// 貼った面の数を返す。
+    fn put_layout_layers(&mut self, art: LayoutArt) -> usize {
+        let LayoutArt { stem, faces } = art;
+        let n = faces.len();
+        if n == 0 {
+            return 0;
+        }
+        let batch = self.undo_batch;
+        self.undo_batch = Some(false);
+        self.checkpoint();
+        let tpl = self.template.clone();
+        let mut placed = Vec::new();
+        for face in faces {
+            let panel_name = pakenoba_i18n::trc("panel", tpl.panels[face.panel].name);
+            let name = format!("{stem} {panel_name}.png");
+            let picture = Picture::Image { w: face.w, h: face.h, rgba: std::sync::Arc::new(face.rgba), vector: false };
+            let stored = pakenoba_core::project::Asset::new(name.clone(), face.png, face.size, super::file::now_local());
+            self.assets.push(super::assets::Asset { name, picture: picture.clone(), size: face.size, thumb: None, bundled: false, stored: Some(stored) });
+            let mut decal = pakenoba_core::surface::Decal { panel: face.panel, at: [0.5, 0.5], size: face.size, angle: face.angle };
+            decal.set_center(&tpl, face.center);
+            let layer = pakenoba_core::project::Layer { name: Some(panel_name.to_owned()), ..Default::default() };
+            placed.push(crate::paint::Placed { picture, decal, back: false, layer });
+        }
+        // いちばん下へ（生成した絵は面いっぱいなので、上に置くと、いまの柄を隠してしまう）。
+        self.decals.splice(0..0, placed);
+        self.select_only(Some(0));
+        self.extra = (1..n).collect();
+        self.group_selected();
+        if let Some(header) = self.selected {
+            self.decals[header].layer.name = Some(stem);
+        }
+        self.ensure_ids();
+        self.undo_batch = batch;
+        (self.art_dirty, self.back_dirty) = (true, true);
+        n
     }
 
     /// 斜めの箱の絵を書き出す（生成AI用の画像と同じもの）。指示文の下書きも返す。
@@ -416,8 +436,73 @@ pub(super) struct PendingLayout {
     then: LayoutThen,
 }
 
-/// 貼る展開図の絵と、貼った面の数。
-type LayoutDone = Result<(super::base::BaseArt, usize), String>;
+/// 面ごとに切り出した絵。
+type LayoutDone = Result<LayoutArt, String>;
+
+/// 生成した並べ絵を、面ごとに切り出したもの。
+pub(super) struct LayoutArt {
+    /// 元の絵のファイルの名前（グループの名前にする）。
+    stem: String,
+    faces: Vec<FaceCrop>,
+}
+
+/// 1 つの面の絵。
+struct FaceCrop {
+    panel: usize,
+    /// 展開図での、絵の中心と向き（柄の `angle` と同じ測り方）と、大きさ（mm）。
+    center: P2,
+    angle: f32,
+    size: P2,
+    w: usize,
+    h: usize,
+    rgba: Vec<u8>,
+    /// 素材として持つ PNG。
+    png: Vec<u8>,
+}
+
+/// 並べ絵の、面のまわりに少し広げて切り出す幅（mm）。隣の面へ回り込む絵が、折り目で途切れないように。
+const FACE_MARGIN: f32 = 1.5;
+
+/// 組み立て向きの並べ絵（`img`、`img_frame`）から、面ごとの絵を切り出す。並べ絵の上で、面の形を囲む四角（少し広げる）。
+/// どの面にも入らない所（並べ絵の白い地）は透明にする（隣の面の上に白がかぶらないように）。
+fn face_crops(img: &[u8], img_frame: &Frame, atlas: &super::atlas::Atlas, tpl: &pakenoba_core::template::Template) -> Result<Vec<FaceCrop>, String> {
+    use pakenoba_core::template::inside;
+    let shapes: Vec<Vec<P2>> = atlas.places.iter().map(|&(panel, place)| {
+        let back = place.inverse();
+        tpl.panels[panel].outline.iter().map(|&p| back.point(p)).collect()
+    }).collect();
+    let mut out = Vec::new();
+    for (k, &(panel, place)) in atlas.places.iter().enumerate() {
+        let shape = &shapes[k];
+        let lo = shape.iter().fold([f32::MAX; 2], |m, p| [m[0].min(p[0]), m[1].min(p[1])]);
+        let hi = shape.iter().fold([f32::MIN; 2], |m, p| [m[0].max(p[0]), m[1].max(p[1])]);
+        let (lo, hi) = ([lo[0] - FACE_MARGIN, lo[1] - FACE_MARGIN], [hi[0] + FACE_MARGIN, hi[1] + FACE_MARGIN]);
+        let (x0, x1, y0, y1) = img_frame.span(lo, hi);
+        if x1 <= x0 || y1 <= y0 {
+            continue;
+        }
+        let (w, h) = (x1 - x0, y1 - y0);
+        let mut rgba = vec![0u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let q = img_frame.at(x0 + x, y0 + y);
+                let near = |s: &Vec<P2>| inside(s, q);
+                if near(shape) || shapes.iter().any(near) {
+                    let (o, i) = ((y * w + x) * 4, ((y0 + y) * img_frame.w + x0 + x) * 4);
+                    rgba[o..o + 4].copy_from_slice(&img[i..i + 4]);
+                }
+            }
+        }
+        // 切り出した四角の、並べ絵の上での中心と大きさ（画素の端で測る）。
+        let left = img_frame.left + x0 as f32 / img_frame.ppm;
+        let top = img_frame.top - y0 as f32 / img_frame.ppm;
+        let size = [w as f32 / img_frame.ppm, h as f32 / img_frame.ppm];
+        let middle = [left + size[0] / 2.0, top - size[1] / 2.0];
+        let png = super::outputs::png_bytes(w as u32, h as u32, &rgba)?;
+        out.push(FaceCrop { panel, center: place.point(middle), angle: place.angle(), size, w, h, rgba, png });
+    }
+    Ok(out)
+}
 
 /// 並びの上の点が、どれかの面の中か。
 fn atlas_has(atlas: &super::atlas::Atlas, tpl: &pakenoba_core::template::Template, q: P2) -> bool {
@@ -486,31 +571,62 @@ mod tests {
         for name in ["layout.png", "guide.png", "mask.png", "layout.json", "prompt.txt"] {
             assert!(dir.join(name).exists(), "{name}");
         }
-        // 生成された絵のかわり: 下絵の面の中を赤に塗り、半分の大きさにしたもの。
+        // 生成された絵のかわり: 下絵の面の中を塗り、半分の大きさにしたもの。面ごとに、組み立てたときの上半分を青、下半分を赤。
         let (gw, gh, guide) = read_image(&dir.join("guide.png")).unwrap();
         let (hw, hh) = (gw / 2, gh / 2);
+        let spec = app.last_layout.clone().unwrap().1;
+        let img_frame = Frame { ppm: spec.canvas.ppm * hw as f32 / spec.canvas.w as f32, w: hw, h: hh, ..spec.canvas };
+        let atlas = app.atlas();
+        let shapes: Vec<(Vec<P2>, f32)> = atlas
+            .places
+            .iter()
+            .map(|&(panel, place)| {
+                let shape: Vec<P2> = app.template.panels[panel].outline.iter().map(|&p| place.inverse().point(p)).collect();
+                let (lo, hi) = shape.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p[1]), hi.max(p[1])));
+                (shape, (lo + hi) / 2.0)
+            })
+            .collect();
         let mut half = vec![0u8; hw * hh * 4];
         for y in 0..hh {
             for x in 0..hw {
                 let g = &guide[((y * 2) * gw + x * 2) * 4..][..4];
-                let red = g[0] == 236 && g[1] == 236;
-                half[(y * hw + x) * 4..][..4].copy_from_slice(if red { &[220, 30, 30, 255] } else { &[255, 255, 255, 255] });
+                let face = g[0] == 236 && g[1] == 236;
+                let q = img_frame.at(x, y);
+                let upper = shapes.iter().find(|(s, _)| pakenoba_core::template::inside(s, q)).is_some_and(|(_, mid)| q[1] > *mid);
+                let color: &[u8; 4] = if !face { &[255, 255, 255, 255] } else if upper { &[30, 30, 220, 255] } else { &[220, 30, 30, 255] };
+                half[(y * hw + x) * 4..][..4].copy_from_slice(color);
             }
         }
         let image = dir.join("generated.png");
         std::fs::write(&image, super::super::outputs::png_bytes(hw as u32, hh as u32, &half).unwrap()).unwrap();
+        let before = app.decals.len();
         let faces = app.apply_ai_layout(&image, None).unwrap();
         assert_eq!(faces, 6);
-        let base = app.bases[0].as_ref().expect("展開図の絵になる");
-        let frame = Frame::of(&app.template, 2.0, 0.0);
-        let fitted = base.fitted(&app.template, frame);
-        // 正面の中ほどは赤。
-        let front = app.template.panels.iter().position(|p| p.name == "正面").unwrap();
-        let o = &app.template.panels[front].outline;
-        let mid = [o.iter().map(|p| p[0]).sum::<f32>() / o.len() as f32, o.iter().map(|p| p[1]).sum::<f32>() / o.len() as f32];
-        let [x, y] = frame.to_px(mid);
-        let p = &fitted[(y as usize * frame.w + x as usize) * 4..][..4];
-        assert!(p[0] > 200 && p[1] < 60 && p[3] > 200, "{p:?}");
+        // 面ごとのレイヤーが 6 つと、それをまとめるグループ。いちばん下に入る。
+        assert_eq!(app.decals.len(), before + 7);
+        assert!(matches!(app.decals[0].picture, Picture::Group { .. }) || app.decals.iter().take(7).any(|d| matches!(d.picture, Picture::Group { .. })));
+        // 展開図に描くと、正面と上のフタのどちらも、組み立てたときの上が青、下が赤（向きがそろう）。
+        let frame = Frame::screen(&app.template);
+        let mut sheet = vec![0u8; frame.w * frame.h * 4];
+        // 貼ったものだけを描く（見本の柄は、いちばん下に入れた絵を隠す）。
+        paint(&app.surface, &app.template, &app.decals[..7], Marks::default(), false, Canvas::screen(frame.w, frame.h, &mut sheet));
+        for name in ["正面", "上のフタ"] {
+            let panel = app.template.panels.iter().position(|p| p.name == name).unwrap();
+            let o = &app.template.panels[panel].outline;
+            let mid = [o.iter().map(|p| p[0]).sum::<f32>() / o.len() as f32, o.iter().map(|p| p[1]).sum::<f32>() / o.len() as f32];
+            let up = app.surface.up(panel, false);
+            let (s, c) = up.sin_cos();
+            let at = |d: f32| {
+                let [x, y] = frame.to_px([mid[0] - s * d, mid[1] + c * d]);
+                sheet[(y as usize * frame.w + x as usize) * 4..][..4].to_vec()
+            };
+            let (top, bottom) = (at(5.0), at(-5.0));
+            assert!(top[2] > 180 && top[0] < 80, "{name} の上は青: {top:?}");
+            assert!(bottom[0] > 180 && bottom[2] < 80, "{name} の下は赤: {bottom:?}");
+        }
+        // 元に戻すのは 1 回で。
+        app.undo();
+        assert_eq!(app.decals.len(), before);
         // 違う型では戻さない。
         app.dims.w += 20.0;
         let (tpl, surface, problems) = app.dims.build();
