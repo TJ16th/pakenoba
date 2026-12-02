@@ -346,137 +346,141 @@ impl App {
         if self.imagegen.past.is_none() {
             self.find_past_images();
         }
-        egui::Window::new(t!("Generate artwork (GPT Image)")).open(&mut open).resizable(false).collapsible(false).default_width(460.0).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
-            ui.label(t!("Sends the flat layout of the faces to OpenAI and has GPT Image paint the artwork. Only the faces are taken back, so the shape stays as it is. Usage is charged to the OpenAI account of the key."));
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                if super::agent::openai_key().is_some() {
-                    ui.label(egui::RichText::new(t!("OpenAI API key: saved")).color(super::theme::MUTED));
-                    if ui.small_button(t!("Change…")).clicked() {
-                        action = Some(Action::Key);
-                    }
-                } else {
-                    ui.colored_label(super::theme::WARN, t!("No OpenAI API key yet."));
-                    if ui.button(t!("Enter the API key…")).clicked() {
-                        action = Some(Action::Key);
-                    }
-                }
-            });
-            ui.add_space(6.0);
-            ui.label(egui::RichText::new(t!("Design")).color(super::theme::MUTED));
-            ui.add(egui::TextEdit::multiline(&mut self.imagegen.options.design).desired_rows(3).desired_width(f32::INFINITY).hint_text(t!("e.g. Kraft paper look, a hand-drawn green tea leaf on the front, the brand name MIDORI in a simple serif")));
-            ui.small(egui::RichText::new(t!("English works best, but any language is fine. Keep text on the box short; small text is better put in with the info blocks.")).color(super::theme::FAINT));
-            ui.add_space(4.0);
-            egui::Grid::new("imagegen-options").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-                ui.label(t!("Start from"));
+        // 画面の高さに収める（これまでの絵を並べると、窓が画面の下へはみ出していた）。中身は縦にスクロールする。
+        let room = ctx.content_rect().height() - 40.0;
+        egui::Window::new(t!("Generate artwork (GPT Image)")).open(&mut open).resizable([false, true]).collapsible(false).default_width(460.0).max_height(room).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
+                ui.label(t!("Sends the flat layout of the faces to OpenAI and has GPT Image paint the artwork. Only the faces are taken back, so the shape stays as it is. Usage is charged to the OpenAI account of the key."));
+                ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    ui.radio_value(&mut self.imagegen.options.blank, true, t!("Blank faces"));
-                    ui.radio_value(&mut self.imagegen.options.blank, false, t!("The current artwork"));
-                });
-                ui.end_row();
-                ui.label(t!("Model"));
-                egui::ComboBox::from_id_salt("imagegen-model").selected_text(self.imagegen.options.model.clone()).show_ui(ui, |ui| {
-                    for model in MODELS {
-                        ui.selectable_value(&mut self.imagegen.options.model, model.to_owned(), model);
-                    }
-                });
-                ui.end_row();
-                ui.label(t!("Quality"));
-                ui.horizontal(|ui| {
-                    for (i, name) in [t!("Low"), t!("Medium"), t!("High")].into_iter().enumerate() {
-                        ui.radio_value(&mut self.imagegen.options.quality, i, name);
-                    }
-                });
-                ui.end_row();
-                ui.label(t!("Number of images"));
-                ui.add(egui::DragValue::new(&mut self.imagegen.options.count).range(1..=MAX_COUNT));
-                ui.end_row();
-            });
-            ui.add_space(6.0);
-            let busy = self.imagegen.job.is_some();
-            ui.horizontal(|ui| {
-                if ui.add_enabled(!busy, egui::Button::new(t!("Generate")).min_size(egui::vec2(96.0, 26.0))).clicked() {
-                    action = Some(Action::Generate);
-                }
-                if let Some(job) = &self.imagegen.job {
-                    ui.spinner();
-                    ui.label(t!("Generating… {} s (usually under a minute or two)", job.started.elapsed().as_secs()));
-                }
-            });
-            if let Some(e) = &self.imagegen.error {
-                ui.colored_label(super::theme::BAD, e);
-            }
-            if !self.imagegen.candidates.is_empty() {
-                ui.separator();
-                ui.label(t!("Pick an image to put on the faces. You can try another one; each is undone with Ctrl+Z."));
-                let applied = self.imagegen.applied;
-                ui.horizontal_wrapped(|ui| {
-                    for (i, candidate) in self.imagegen.candidates.iter_mut().enumerate() {
-                        if candidate.texture.is_none() {
-                            candidate.texture = thumbnail(&candidate.path, 320).map(|img| ui.ctx().load_texture(format!("imagegen-{}", candidate.path.display()), img, egui::TextureOptions::LINEAR));
+                    if super::agent::openai_key().is_some() {
+                        ui.label(egui::RichText::new(t!("OpenAI API key: saved")).color(super::theme::MUTED));
+                        if ui.small_button(t!("Change…")).clicked() {
+                            action = Some(Action::Key);
                         }
-                        ui.vertical(|ui| {
-                            if let Some(tex) = &candidate.texture {
-                                let size = tex.size_vec2();
-                                let scale = 200.0 / size.x.max(size.y);
-                                let response = ui.add(egui::Image::new(tex).fit_to_exact_size(size * scale).sense(egui::Sense::click())).on_hover_text(candidate.path.display().to_string());
-                                if response.clicked() {
-                                    action = Some(Action::Apply(i));
-                                }
-                            }
-                            let label = if applied == Some(i) { t!("On the faces") } else { t!("Put on the faces") };
-                            if ui.add_enabled(applied != Some(i), egui::Button::new(label)).clicked() {
-                                action = Some(Action::Apply(i));
-                            }
-                        });
+                    } else {
+                        ui.colored_label(super::theme::WARN, t!("No OpenAI API key yet."));
+                        if ui.button(t!("Enter the API key…")).clicked() {
+                            action = Some(Action::Key);
+                        }
                     }
                 });
-                if let Some(folder) = &self.imagegen.folder {
-                    ui.small(egui::RichText::new(t!("Kept in {}", folder.display())).color(super::theme::FAINT));
-                }
-            }
-            // これまでに作った絵（この案件で生成したものと、並べ絵のフォルダに置いた絵）。
-            let past = self.imagegen.past.as_ref().map_or(0, Vec::len);
-            ui.separator();
-            egui::CollapsingHeader::new(t!("Earlier images ({})", past)).id_salt("imagegen-past").show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.small(egui::RichText::new(t!("Images made for this project, and images saved beside a flat layout (layout.json), for example from ChatGPT. They only fit while the box shape and size are the same.")).color(super::theme::FAINT));
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new(t!("Design")).color(super::theme::MUTED));
+                ui.add(egui::TextEdit::multiline(&mut self.imagegen.options.design).desired_rows(3).desired_width(f32::INFINITY).hint_text(t!("e.g. Kraft paper look, a hand-drawn green tea leaf on the front, the brand name MIDORI in a simple serif")));
+                ui.small(egui::RichText::new(t!("English works best, but any language is fine. Keep text on the box short; small text is better put in with the info blocks.")).color(super::theme::FAINT));
+                ui.add_space(4.0);
+                egui::Grid::new("imagegen-options").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+                    ui.label(t!("Start from"));
+                    ui.horizontal(|ui| {
+                        ui.radio_value(&mut self.imagegen.options.blank, true, t!("Blank faces"));
+                        ui.radio_value(&mut self.imagegen.options.blank, false, t!("The current artwork"));
+                    });
+                    ui.end_row();
+                    ui.label(t!("Model"));
+                    egui::ComboBox::from_id_salt("imagegen-model").selected_text(self.imagegen.options.model.clone()).show_ui(ui, |ui| {
+                        for model in MODELS {
+                            ui.selectable_value(&mut self.imagegen.options.model, model.to_owned(), model);
+                        }
+                    });
+                    ui.end_row();
+                    ui.label(t!("Quality"));
+                    ui.horizontal(|ui| {
+                        for (i, name) in [t!("Low"), t!("Medium"), t!("High")].into_iter().enumerate() {
+                            ui.radio_value(&mut self.imagegen.options.quality, i, name);
+                        }
+                    });
+                    ui.end_row();
+                    ui.label(t!("Number of images"));
+                    ui.add(egui::DragValue::new(&mut self.imagegen.options.count).range(1..=MAX_COUNT));
+                    ui.end_row();
                 });
-                if ui.small_button(t!("Look again")).clicked() {
-                    action = Some(Action::FindPast);
+                ui.add_space(6.0);
+                let busy = self.imagegen.job.is_some();
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(!busy, egui::Button::new(t!("Generate")).min_size(egui::vec2(96.0, 26.0))).clicked() {
+                        action = Some(Action::Generate);
+                    }
+                    if let Some(job) = &self.imagegen.job {
+                        ui.spinner();
+                        ui.label(t!("Generating… {} s (usually under a minute or two)", job.started.elapsed().as_secs()));
+                    }
+                });
+                if let Some(e) = &self.imagegen.error {
+                    ui.colored_label(super::theme::BAD, e);
                 }
-                let Some(list) = self.imagegen.past.as_mut() else { return };
-                // 小さな絵は、1 回の描画で 2 枚ずつ作る（開いたときに止まらないように）。
-                let mut budget = 2;
-                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                if !self.imagegen.candidates.is_empty() {
+                    ui.separator();
+                    ui.label(t!("Pick an image to put on the faces. You can try another one; each is undone with Ctrl+Z."));
+                    let applied = self.imagegen.applied;
                     ui.horizontal_wrapped(|ui| {
-                        for (i, item) in list.iter_mut().enumerate() {
-                            if item.texture.is_none() && budget > 0 {
-                                budget -= 1;
-                                item.texture = thumbnail(&item.path, 240).map(|img| ui.ctx().load_texture(format!("imagegen-past-{}", item.path.display()), img, egui::TextureOptions::LINEAR));
+                        for (i, candidate) in self.imagegen.candidates.iter_mut().enumerate() {
+                            if candidate.texture.is_none() {
+                                candidate.texture = thumbnail(&candidate.path, 320).map(|img| ui.ctx().load_texture(format!("imagegen-{}", candidate.path.display()), img, egui::TextureOptions::LINEAR));
                             }
                             ui.vertical(|ui| {
-                                let name = item.path.parent().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                                let hover = item.path.display().to_string();
-                                match &item.texture {
-                                    Some(tex) => {
-                                        let size = tex.size_vec2();
-                                        let scale = 130.0 / size.x.max(size.y);
-                                        if ui.add(egui::Image::new(tex).fit_to_exact_size(size * scale).sense(egui::Sense::click())).on_hover_text(&hover).clicked() {
-                                            action = Some(Action::ApplyPast(i));
-                                        }
-                                    }
-                                    None => {
-                                        ui.add_sized([130.0, 87.0], egui::Spinner::new());
-                                        ui.ctx().request_repaint();
+                                if let Some(tex) = &candidate.texture {
+                                    let size = tex.size_vec2();
+                                    let scale = 200.0 / size.x.max(size.y);
+                                    let response = ui.add(egui::Image::new(tex).fit_to_exact_size(size * scale).sense(egui::Sense::click())).on_hover_text(candidate.path.display().to_string());
+                                    if response.clicked() {
+                                        action = Some(Action::Apply(i));
                                     }
                                 }
-                                ui.small(egui::RichText::new(name).color(super::theme::FAINT));
-                                if ui.small_button(t!("Put on the faces")).on_hover_text(hover).clicked() {
-                                    action = Some(Action::ApplyPast(i));
+                                let label = if applied == Some(i) { t!("On the faces") } else { t!("Put on the faces") };
+                                if ui.add_enabled(applied != Some(i), egui::Button::new(label)).clicked() {
+                                    action = Some(Action::Apply(i));
                                 }
                             });
                         }
+                    });
+                    if let Some(folder) = &self.imagegen.folder {
+                        ui.small(egui::RichText::new(t!("Kept in {}", folder.display())).color(super::theme::FAINT));
+                    }
+                }
+                // これまでに作った絵（この案件で生成したものと、並べ絵のフォルダに置いた絵）。
+                let past = self.imagegen.past.as_ref().map_or(0, Vec::len);
+                ui.separator();
+                egui::CollapsingHeader::new(t!("Earlier images ({})", past)).id_salt("imagegen-past").show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.small(egui::RichText::new(t!("Images made for this project, and images saved beside a flat layout (layout.json), for example from ChatGPT. They only fit while the box shape and size are the same.")).color(super::theme::FAINT));
+                    });
+                    if ui.small_button(t!("Look again")).clicked() {
+                        action = Some(Action::FindPast);
+                    }
+                    let Some(list) = self.imagegen.past.as_mut() else { return };
+                    // 小さな絵は、1 回の描画で 2 枚ずつ作る（開いたときに止まらないように）。
+                    let mut budget = 2;
+                    egui::ScrollArea::vertical().id_salt("imagegen-past-list").max_height(360.0).show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            for (i, item) in list.iter_mut().enumerate() {
+                                if item.texture.is_none() && budget > 0 {
+                                    budget -= 1;
+                                    item.texture = thumbnail(&item.path, 240).map(|img| ui.ctx().load_texture(format!("imagegen-past-{}", item.path.display()), img, egui::TextureOptions::LINEAR));
+                                }
+                                ui.vertical(|ui| {
+                                    let name = item.path.parent().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                                    let hover = item.path.display().to_string();
+                                    match &item.texture {
+                                        Some(tex) => {
+                                            let size = tex.size_vec2();
+                                            let scale = 130.0 / size.x.max(size.y);
+                                            if ui.add(egui::Image::new(tex).fit_to_exact_size(size * scale).sense(egui::Sense::click())).on_hover_text(&hover).clicked() {
+                                                action = Some(Action::ApplyPast(i));
+                                            }
+                                        }
+                                        None => {
+                                            ui.add_sized([130.0, 87.0], egui::Spinner::new());
+                                            ui.ctx().request_repaint();
+                                        }
+                                    }
+                                    ui.small(egui::RichText::new(name).color(super::theme::FAINT));
+                                    if ui.small_button(t!("Put on the faces")).on_hover_text(hover).clicked() {
+                                        action = Some(Action::ApplyPast(i));
+                                    }
+                                });
+                            }
+                        });
                     });
                 });
             });
