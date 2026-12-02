@@ -710,6 +710,8 @@ struct App {
     clip: Option<clip::Clip>,
     /// 「ほかのパッケージへ複製」で選んだタブ（次のフレームのはじめに行う）。
     duplicate_to: Option<usize>,
+    /// 前の描き直しで、画面が前に出ていたか。
+    window_focused: bool,
     /// 別のスレッドで、生成した並べ絵を面へ貼っている途中のもの。
     layout_job: Option<aigen::PendingLayout>,
     /// 見本パックを取ってきている途中（終わると、中身か失敗の知らせが届く）。
@@ -928,6 +930,7 @@ impl App {
             color_check: None,
             clip: None,
             duplicate_to: None,
+            window_focused: false,
             layout_job: None,
             pack_job: None,
             fonts: Default::default(),
@@ -1784,6 +1787,14 @@ impl App {
                 self.set_mcp_window(ui.ctx(), true);
             }
         }
+        // 画面が前に出たら、MCP のつなぐ先をこの画面にする（パケノバを 2 つ以上動かしているとき）。
+        let focused = ui.ctx().input(|i| i.viewport().focused.unwrap_or(false));
+        if focused && !self.window_focused
+            && let Some(bridge) = &self.bridge
+        {
+            bridge.focused();
+        }
+        self.window_focused = focused;
         self.run_bridge_jobs();
         self.usage_frame(ui.ctx());
         self.ecma_gallery_window(ui.ctx());

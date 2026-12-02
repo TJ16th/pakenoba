@@ -175,6 +175,8 @@ pub(crate) fn serve(args: &[String]) -> std::process::ExitCode {
         eprintln!("No open PAKENOBA window lets MCP drive it. Turn on Edit > Preferences > Let MCP drive this window.");
         return std::process::ExitCode::FAILURE;
     }
+    // 案件を渡したときと、--headless のときは、あとから画面ができても、画面なしのまま。
+    let may_attach = project.is_none() && !headless;
     let mut server = Server { app: App::new(&Initial::default()), actor: "mcp:client".to_owned() };
     server.app.allowed = allowed;
     if let Some(path) = project {
@@ -184,8 +186,85 @@ pub(crate) fn serve(args: &[String]) -> std::process::ExitCode {
             return std::process::ExitCode::FAILURE;
         }
     }
-    serve_lines(&mut server, std::io::stdin().lock(), std::io::stdout().lock());
+    if may_attach {
+        let allowed = server.app.allowed.clone();
+        serve_or_attach(&mut server, &allowed, std::io::stdin().lock(), std::io::stdout());
+    } else {
+        serve_lines(&mut server, std::io::stdin().lock(), std::io::stdout().lock());
+    }
     std::process::ExitCode::SUCCESS
+}
+
+/// 画面なしで答えながら、依頼が来るたびに、動かせる画面ができていないかを見る。できていれば、
+/// そこから先は画面へつなぎ直す（はじめの初期化を画面へも送り、その答えは捨てる）。
+/// MCP のつなぎ手は、ふつう、起動のときに 1 回だけこのサーバーを立てるので、あとから画面で
+/// 「MCP からこの画面を動かす」を入れたり、パケノバを開いたりしても、そちらを動かせるように。
+fn serve_or_attach(server: &mut Server, allowed: &[PathBuf], input: impl BufRead, output: impl Write + Send + 'static) {
+    let mut output = output;
+    let mut prelude: Vec<Value> = Vec::new();
+    let mut lines = input.lines();
+    while let Some(Ok(line)) = lines.next() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let message = serde_json::from_str::<Value>(&line).ok();
+        let method = message.as_ref().and_then(|m| m.get("method")).and_then(Value::as_str).unwrap_or_default().to_owned();
+        // 初期化のやりとりは覚えておく（画面へつなぎ直すときに、先に送る）。
+        if method == "initialize" || method == "notifications/initialized" {
+            if let Some(m) = &message {
+                let mut m = m.clone();
+                if m.get("id").is_some() {
+                    m["id"] = json!("pakenoba-reattach-initialize");
+                }
+                prelude.push(m);
+            }
+        } else if message.is_some()
+            && !prelude.is_empty()
+            && let Some(link) = super::bridge::attach(allowed)
+        {
+            // この行から先は、画面へ。
+            let rest = std::io::Read::chain(std::io::Cursor::new(format!("{line}\n")), LinesReader { lines, pending: Vec::new() });
+            super::bridge::pump(link, prelude, std::io::BufReader::new(rest), output);
+            return;
+        }
+        let reply = match message {
+            Some(Value::Array(batch)) => {
+                let replies: Vec<Value> = batch.iter().filter_map(|m| server.handle(m)).collect();
+                (!replies.is_empty()).then_some(Value::Array(replies))
+            }
+            Some(message) => server.handle(&message),
+            None => Some(json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": "Parse error" } })),
+        };
+        if let Some(reply) = reply {
+            let _ = writeln!(output, "{reply}");
+            let _ = output.flush();
+        }
+    }
+}
+
+/// 残りの行を、もう一度バイトの流れとして読めるようにする（行の終わりを付け直す）。
+struct LinesReader<I> {
+    lines: I,
+    pending: Vec<u8>,
+}
+
+impl<I: Iterator<Item = std::io::Result<String>>> std::io::Read for LinesReader<I> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.pending.is_empty() {
+            match self.lines.next() {
+                Some(Ok(line)) => {
+                    self.pending.extend_from_slice(line.as_bytes());
+                    self.pending.push(b'\n');
+                }
+                Some(Err(e)) => return Err(e),
+                None => return Ok(0),
+            }
+        }
+        let n = buf.len().min(self.pending.len());
+        buf[..n].copy_from_slice(&self.pending[..n]);
+        self.pending.drain(..n);
+        Ok(n)
+    }
 }
 
 fn serve_lines(server: &mut Server, input: impl BufRead, mut output: impl Write) {
