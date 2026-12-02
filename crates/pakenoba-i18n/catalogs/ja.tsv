@@ -1969,3 +1969,8 @@ blend	Color	カラー
 	This info block does not hold both a barcode (or QR code) and other fields	このラベル枠には、バーコード（か QR コード）とほかの項目の両方が入っていません
 	Title band	見出しの帯
 	Moved the barcode to its own block	バーコードを別の枠に分ける
+	"label_width" is a width in mm, or "auto"	"label_width" は mm の幅か "auto" です
+	"{label}" is empty, so it is not drawn. Enter the number in Product information.	「{label}」が空なので描いていません。「ラベルの内容」で番号を入れてください。
+	Fit the longest label. Turn off to set the width; longer labels then wrap	いちばん長い見出しに合わせる。外すと幅を決められ、長い見出しは折り返します
+	Label column width	見出しの列の幅
+	No fields go in this block. Check the fields to show, or pick All fields.	この枠に入る項目がありません。出す項目に印を付けるか、「すべての項目」を選んでください。

@@ -165,7 +165,7 @@ fn shrink(w: usize, h: usize, rgba: &[u8], max: usize) -> (usize, usize, Vec<u8>
 
 /// 表示枠の設定の JSON。
 pub(super) fn slot_json(slot: &pakenoba_core::info::InfoSlot) -> Value {
-    json!({ "fields": slot.fields, "title": slot.title, "font": slot.font, "text_size": slot.size, "min_size": slot.min_size, "frame": slot.frame, "mark_size": slot.mark_size, "color": hex(slot.color), "fill": slot.fill.map(hex), "head_fill": slot.head_fill.map(hex), "title_fill": slot.title_fill.map(hex) })
+    json!({ "fields": slot.fields, "title": slot.title, "font": slot.font, "text_size": slot.size, "min_size": slot.min_size, "frame": slot.frame, "mark_size": slot.mark_size, "color": hex(slot.color), "fill": slot.fill.map(hex), "head_fill": slot.head_fill.map(hex), "title_fill": slot.title_fill.map(hex), "label_width": slot.label_width })
 }
 
 /// 表示枠の設定に、引数の値を重ねる。
@@ -197,6 +197,14 @@ fn merge_slot(mut slot: pakenoba_core::info::InfoSlot, args: &Value) -> Result<p
     }
     if let Some(c) = args.get("color") {
         slot.color = color(c)?.unwrap_or(slot.color);
+    }
+    // 見出しの列の幅（mm。null か "auto" で自動）。
+    if let Some(v) = args.get("label_width") {
+        slot.label_width = match v.as_f64() {
+            Some(w) if w.is_finite() => Some((w as f32).clamp(2.0, 500.0)),
+            _ if v.is_null() || v.as_str() == Some("auto") => None,
+            _ => return Err(t!("\"label_width\" is a width in mm, or \"auto\"").to_owned()),
+        };
     }
     // 塗り（null か "none" で塗らない）。
     for (key, value) in [("fill", &mut slot.fill), ("head_fill", &mut slot.head_fill), ("title_fill", &mut slot.title_fill)] {

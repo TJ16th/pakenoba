@@ -224,6 +224,19 @@ impl App {
                 ui.label(t!("Lines"));
                 changed |= ui.checkbox(&mut slot.frame, t!("Frame and row lines")).changed();
                 ui.end_row();
+                // 見出しの列の幅（自動か、mm）。枠ぜんたいの幅は、枠の四隅を引いて変える。
+                ui.label(t!("Label column width"));
+                ui.horizontal(|ui| {
+                    let mut auto = slot.label_width.is_none();
+                    if ui.checkbox(&mut auto, t!("Auto")).on_hover_text(t!("Fit the longest label. Turn off to set the width; longer labels then wrap")).changed() {
+                        slot.label_width = if auto { None } else { Some(art.label_width_used.max(5.0)) };
+                        changed = true;
+                    }
+                    if let Some(w) = &mut slot.label_width {
+                        changed |= super::kit::number(ui, 70.0, w, 2.0..=art.size_mm[0].max(4.0), " mm").changed();
+                    }
+                });
+                ui.end_row();
                 // 塗り: 枠全体の地、見出しの列、いちばん上の見出しの帯。暗い塗りの上の文字は白になる。
                 for (label, tip, which) in [
                     (t!("Background"), t!("Fill the whole block. Text on a dark fill is drawn in white"), 0),
@@ -285,6 +298,9 @@ impl App {
             }
         });
         slot.min_size = slot.min_size.min(slot.size);
+        if slot.pick(&self.effective_info()).is_empty() {
+            ui.colored_label(ui.visuals().warn_fg_color, t!("No fields go in this block. Check the fields to show, or pick All fields."));
+        }
         // バーコードと QR コードを、別の枠に分ける（JAN は裏面の右下に、一括表示とは分けて置くことが多い）。
         let info = self.effective_info();
         let codes_inside = slot.pick(&info).iter().any(|f| matches!(f.kind, FieldKind::Barcode(_) | FieldKind::Qr));

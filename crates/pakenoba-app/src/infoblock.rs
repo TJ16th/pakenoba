@@ -33,12 +33,14 @@ pub struct InfoArt {
     pub overflow: bool,
     /// 知らせること（バーコードの番号の誤り、小さすぎるバーコード、フォントがない など）。
     pub notes: Vec<String>,
+    /// 組んだ見出しの列の幅（mm。区切りの線まで）。見出しがなければ 0。
+    pub label_width_used: f32,
 }
 
 impl InfoArt {
     /// まだ描いていない表示枠（開いたときなど。次の描き直しで描く）。
     pub fn waiting(slot: &InfoSlot) -> InfoArt {
-        InfoArt { slot: slot.clone(), rows: Vec::new(), size_mm: [0.0, 0.0], w: 1, h: 1, rgba: Arc::new(vec![0; 4]), used_size: slot.size, overflow: false, notes: Vec::new() }
+        InfoArt { slot: slot.clone(), rows: Vec::new(), size_mm: [0.0, 0.0], w: 1, h: 1, rgba: Arc::new(vec![0; 4]), used_size: slot.size, overflow: false, notes: Vec::new(), label_width_used: 0.0 }
     }
 
     /// いまの設定と項目と大きさで描いたものか。
@@ -73,6 +75,7 @@ pub type MarkLookup<'a> = &'a mut dyn FnMut(&str, f32) -> MarkArt;
 /// 組んだ結果。
 struct Plan {
     height: f32,
+    label_col: f32,
     draws: Vec<Draw>,
     notes: Vec<String>,
 }
@@ -121,7 +124,11 @@ fn plan(fonts: &mut Fonts, slot: &InfoSlot, rows: &[&InfoField], marks: &HashMap
             label_w = label_w.max(lay(fonts, &spec(slot, row.label.trim(), s, 0.0, TextAlign::Left))?.2);
         }
     }
-    let label_w = label_w.min(cap);
+    // 幅を決めてあれば、その幅（列の区切りの線まで）。長い見出しは折り返す。
+    let label_w = match slot.label_width {
+        Some(w) => (w - pad - gap / 2.0).clamp(s, inner * 0.9),
+        None => label_w.min(cap),
+    };
     // バーコードと QR コードだけの枠（裏面の右下に分けて置くもの）は、見出しを出さない。
     let codes_only = !rows.is_empty() && rows.iter().all(|r| matches!(r.kind, FieldKind::Barcode(_) | FieldKind::Qr));
     let label_w = if codes_only { 0.0 } else { label_w };
@@ -188,7 +195,7 @@ fn plan(fonts: &mut Fonts, slot: &InfoSlot, rows: &[&InfoField], marks: &HashMap
         let x = (pad + label_w + gap / 2.0) as f64;
         draws.push(Draw::Fill(Rect::new(x - LINE / 2.0, first_row as f64, x + LINE / 2.0, y as f64)));
     }
-    Ok(Plan { height: y, draws, notes })
+    Ok(Plan { height: y, label_col: if has_labels { pad + label_w + gap / 2.0 } else { 0.0 }, draws, notes })
 }
 
 /// QR コードを (x, y) から、幅 `width` に収めて置き、高さ（mm）を返す。モジュールは 0.5 mm まで、全体は 25 mm まで。
@@ -318,6 +325,14 @@ pub fn render(fonts: &mut Fonts, slot: &InfoSlot, rows: &[&InfoField], lookup: M
     }
     let size = [size[0].max(1.0), size[1].max(1.0)];
     let mut notes = Vec::new();
+    // 番号の入っていないバーコードと QR コードは、描かずに知らせる（空の白地だけが出ないように）。
+    let all_rows = rows;
+    let kept: Vec<&InfoField> = rows.iter().copied().filter(|r| !(matches!(r.kind, FieldKind::Barcode(_) | FieldKind::Qr) && r.value.trim().is_empty())).collect();
+    for r in rows.iter().filter(|r| !kept.iter().any(|k| std::ptr::eq(*k, **r))) {
+        let label = if r.label.trim().is_empty() { r.key.as_str() } else { r.label.trim() };
+        notes.push(t!("\"{label}\" is empty, so it is not drawn. Enter the number in Product information."));
+    }
+    let rows: &[&InfoField] = &kept;
     // 入る、いちばん大きい文字の大きさを探す（大きさの上限から、下限まで）。
     let top = slot.size.max(slot.min_size);
     let low = slot.min_size.min(top);
@@ -367,12 +382,16 @@ pub fn render(fonts: &mut Fonts, slot: &InfoSlot, rows: &[&InfoField], lookup: M
     let mut draws = Vec::new();
     // 枠線と地の塗りは、中身の高さまで（枠が中身より高くても、下に空いた箱を描かない）。
     let mut used_h = size[1];
+    let mut label_width_used = 0.0;
     if let Some(plan) = plan {
+        label_width_used = plan.label_col;
         notes.extend(plan.notes);
         draws = plan.draws;
-        used_h = plan.height.clamp(1.0, size[1]);
+        used_h = plan.height.min(size[1]);
     }
-    if slot.frame {
+    // 入れる項目がなければ、枠線も塗りも描かない（空の帯が出ないように）。
+    let empty = rows.is_empty() && slot.title.trim().is_empty();
+    if slot.frame && !empty {
         let (fw, fh) = (size[0] as f64, used_h as f64);
         draws.push(Draw::Fill(Rect::new(0.0, 0.0, fw, LINE)));
         draws.push(Draw::Fill(Rect::new(0.0, fh - LINE, fw, fh)));
@@ -380,7 +399,7 @@ pub fn render(fonts: &mut Fonts, slot: &InfoSlot, rows: &[&InfoField], lookup: M
         draws.push(Draw::Fill(Rect::new(fw - LINE, 0.0, fw, fh)));
     }
     // 地の塗りを先に（枠全体、見出しの帯と列の順）。
-    if let Some(c) = slot.fill {
+    if let Some(c) = slot.fill.filter(|_| !empty) {
         draws.insert(0, Draw::Area(Rect::new(0.0, 0.0, size[0] as f64, used_h as f64), c));
     }
     ctx.set_transform(Affine::scale(k));
@@ -449,7 +468,7 @@ pub fn render(fonts: &mut Fonts, slot: &InfoSlot, rows: &[&InfoField], lookup: M
             over(&mut rgba, w, h, src, *sw, *sh, [rect.x0 as f32 * ppm, rect.y0 as f32 * ppm, rect.x1 as f32 * ppm, rect.y1 as f32 * ppm]);
         }
     }
-    InfoArt { slot: slot.clone(), rows: rows.iter().map(|r| (*r).clone()).collect(), size_mm: size, w, h, rgba: Arc::new(rgba), used_size, overflow, notes }
+    InfoArt { slot: slot.clone(), rows: all_rows.iter().map(|r| (*r).clone()).collect(), size_mm: size, w, h, rgba: Arc::new(rgba), used_size, overflow, notes, label_width_used }
 }
 
 /// 絵 `src` を、`dst` の四角（画素。左、上、右、下）に縮めて（広げて）重ねる。どちらも、アルファは乗算なし。
@@ -538,6 +557,32 @@ mod tests {
         // 狭い枠のバーコードは、80 % を下回るので知らせる。
         assert!(tiny.notes.iter().any(|n| n.contains("80%")), "{:?}", tiny.notes);
         assert!(roomy.current(&slot, &rows, [90.0, 90.0]) && !roomy.current(&slot, &rows, [90.0, 80.0]));
+    }
+
+    #[test]
+    fn 見出しの列の幅と塗り_空のバーコードは描かない() {
+        let mut fonts = Fonts::default();
+        if fonts.families().is_empty() {
+            return;
+        }
+        let mut data = data();
+        let auto = InfoSlot { fields: vec!["product".into(), "model".into()], ..InfoSlot::default() };
+        let rows = auto.pick(&data);
+        let a = render(&mut fonts, &auto, &rows, &mut |_, _| None, [90.0, 40.0], 8.0, 1e8);
+        assert!(a.label_width_used > 0.0 && a.label_width_used < 30.0, "{}", a.label_width_used);
+        let wide = InfoSlot { label_width: Some(40.0), head_fill: Some([20, 20, 20]), ..auto.clone() };
+        let b = render(&mut fonts, &wide, &rows, &mut |_, _| None, [90.0, 40.0], 8.0, 1e8);
+        assert!((b.label_width_used - 40.0).abs() < 0.01, "{}", b.label_width_used);
+        // 見出しの列は暗く塗られる（左上のあたり）。
+        let p = &b.rgba[((8 * b.w) + 8) * 4..][..4];
+        assert!(p[3] > 200 && p[0] < 60, "{p:?}");
+        // 番号のない JAN だけの枠は、何も描かず、知らせる。
+        data.field_mut("jan").unwrap().value.clear();
+        let codes = InfoSlot { fields: vec!["jan".into()], frame: false, fill: Some([255, 255, 255]), ..InfoSlot::default() };
+        let rows = codes.pick(&data);
+        let c = render(&mut fonts, &codes, &rows, &mut |_, _| None, [40.0, 30.0], 8.0, 1e8);
+        assert!(c.rgba.chunks_exact(4).all(|p| p[3] == 0), "空の枠は透明");
+        assert_eq!(c.notes.len(), 1, "{:?}", c.notes);
     }
 
     #[test]

@@ -346,6 +346,8 @@ pub struct InfoSlot {
     pub head_fill: Option<[u8; 3]>,
     /// いちばん上の見出しの帯の塗り。
     pub title_fill: Option<[u8; 3]>,
+    /// 見出しの列の幅（mm。枠の左端から、列の区切りの線まで）。None なら、いちばん長い見出しに合わせる。
+    pub label_width: Option<f32>,
 }
 
 /// 塗りの上に置く文字の色: 塗りが暗ければ白、そうでなければ `ink`。
@@ -371,7 +373,7 @@ pub const MARK_SIZE: RangeInclusive<f32> = 2.0..=60.0;
 impl Default for InfoSlot {
     fn default() -> Self {
         // 2.5 mm は約 7 ポイント。1.94 mm（5.5 ポイント）は、日本の食品表示の、小さい包装での下限。
-        InfoSlot { fields: Vec::new(), title: String::new(), font: String::new(), style: String::new(), size: 2.5, min_size: 1.94, color: [0, 0, 0], frame: true, mark_size: 8.0, fill: None, head_fill: None, title_fill: None }
+        InfoSlot { fields: Vec::new(), title: String::new(), font: String::new(), style: String::new(), size: 2.5, min_size: 1.94, color: [0, 0, 0], frame: true, mark_size: 8.0, fill: None, head_fill: None, title_fill: None, label_width: None }
     }
 }
 
