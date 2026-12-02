@@ -129,7 +129,7 @@ impl App {
     }
 
     /// パネルの外接の大きさ（mm）。
-    fn panel_size(&self, panel: usize) -> [f32; 2] {
+    pub(super) fn panel_size(&self, panel: usize) -> [f32; 2] {
         let o = &self.template.panels[panel].outline;
         let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
         for p in o {

@@ -874,6 +874,9 @@ impl App {
         }
         match self.decals[index].picture {
             Picture::Group { .. } => {
+                ui.separator();
+                self.duplicate_menu(ui);
+                ui.separator();
                 if ui.button(t!("Ungroup")).clicked() {
                     self.cmd_ungroup(index);
                     ui.close();

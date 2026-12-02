@@ -1974,3 +1974,14 @@ blend	Color	カラー
 	Fit the longest label. Turn off to set the width; longer labels then wrap	いちばん長い見出しに合わせる。外すと幅を決められ、長い見出しは折り返します
 	Label column width	見出しの列の幅
 	No fields go in this block. Check the fields to show, or pick All fields.	この枠に入る項目がありません。出す項目に印を付けるか、「すべての項目」を選んでください。
+	Added {added_fields} field(s) to the product information for the pasted info block(s).	貼ったラベル枠のために、ラベルの内容に項目を {added_fields} 個足しました。
+	Copied layers	レイヤーのコピー
+	Copied {n} layer(s). Paste with Ctrl+V, here or in another tab.	レイヤーを {n} 個コピーしました。ここか、ほかのタブで Ctrl+V で貼れます。
+	Copy	コピー
+	Duplicate to another package	ほかのパッケージへ複製
+	Nothing has been copied. Copy layers first (layer.copy)	まだ何もコピーしていません。先にレイヤーをコピーしてください（layer.copy）
+	Open another package in a tab first	先に、ほかのパッケージをタブで開いてください
+	Paste	貼り付け
+	Pasted layers	レイヤーの貼り付け
+	Pasted {n} layer(s) from {from}.	{from} からレイヤーを {n} 個貼りました。
+	Pasted {n} layer(s).	レイヤーを {n} 個貼りました。

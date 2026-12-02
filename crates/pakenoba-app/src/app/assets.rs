@@ -321,6 +321,8 @@ impl App {
         ui.set_min_width(240.0);
         ui.label(self.layer_label(index));
         ui.separator();
+        self.duplicate_menu(ui);
+        ui.separator();
         match self.asset_of(&self.decals[index].picture) {
             Some(asset) => {
                 let uses = self.uses(asset);

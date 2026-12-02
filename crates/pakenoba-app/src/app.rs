@@ -25,6 +25,7 @@ mod sharp;
 mod variants;
 mod info;
 mod infocheck;
+mod clip;
 mod colorcheck;
 mod aigen;
 mod imagegen;
@@ -705,6 +706,8 @@ struct App {
     imagegen: imagegen::ImageGen,
     /// 色の見分けにくさの検査の結果（出力の「色の見え方」の欄）。
     color_check: Option<Vec<infocheck::Finding>>,
+    /// 取ったレイヤー（Ctrl+C）。タブをまたいで使うので、案件ごとには持たない。
+    clip: Option<clip::Clip>,
     /// 見本パックを取ってきている途中（終わると、中身か失敗の知らせが届く）。
     pack_job: Option<std::sync::mpsc::Receiver<Result<Vec<u8>, String>>>,
     /// 外のアプリで開いている素材と、最後に見た時刻。
@@ -919,6 +922,7 @@ impl App {
             last_layout: None,
             imagegen: imagegen::ImageGen::default(),
             color_check: None,
+            clip: None,
             pack_job: None,
             fonts: Default::default(),
             text_style: typing::default_style(),
@@ -1561,6 +1565,21 @@ impl App {
                     None => self.cmd_delete(),
                 },
             }
+        }
+        // Ctrl+C でレイヤーを取り、Ctrl+V で貼る（タブをまたいでも）。
+        let (copy, paste) = ctx.input(|i| {
+            let copy = i.events.iter().any(|e| matches!(e, egui::Event::Copy)) || (i.modifiers.command && i.key_pressed(egui::Key::C));
+            let paste = i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))) || (command && v);
+            (copy, paste)
+        });
+        if copy && self.workspace == Workspace::Design && !self.selection().is_empty() {
+            let n = self.copy_layers();
+            // OS のクリップボードにも印を入れる（Ctrl+V の貼り付けの知らせが届くように）。
+            ctx.copy_text(format!("pakenoba: {n} layer(s)"));
+            self.say(t!("Copied {n} layer(s). Paste with Ctrl+V, here or in another tab."));
+        }
+        if paste && matches!(self.workspace, Workspace::Design | Workspace::Info) && self.clip.is_some() {
+            self.paste_layers();
         }
         // Ctrl+E で、選んでいる柄を外のアプリで直す。
         if command && e && self.workspace == Workspace::Design {

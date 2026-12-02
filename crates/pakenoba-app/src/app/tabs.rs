@@ -173,6 +173,19 @@ impl Tabs {
         Tabs { slots: vec![None], active: 0, untitled: 1 }
     }
 
+    /// タブの番号、名前、いまのタブか（いまのタブの名前は `current`）。
+    pub fn names(&self, current: String) -> Vec<(usize, String, bool)> {
+        let mut current = Some(current);
+        self.slots
+            .iter()
+            .enumerate()
+            .map(|(i, slot)| match slot {
+                Some(doc) => (i, doc.label.clone(), false),
+                None => (i, current.take().unwrap_or_default(), true),
+            })
+            .collect()
+    }
+
     /// 新しい名前なしの案件の番号。タブが 1 つだけなら 1（番号を付けない）。
     pub fn next_untitled(&mut self) -> usize {
         if self.slots.len() <= 1 {

@@ -13,6 +13,8 @@ pub(super) fn command_label(name: &str) -> String {
     let label = match name {
         "decal.add" => t!("Added artwork"),
         "decal.delete" => t!("Deleted layers"),
+        "layer.copy" => t!("Copied layers"),
+        "layer.paste" => t!("Pasted layers"),
         "decal.transform" => t!("Moved, resized or rotated"),
         "layer.select" => t!("Selected layers"),
         "layer.rename" => t!("Renamed a layer"),

@@ -54,6 +54,8 @@ pub(crate) const COMMANDS: &[CommandInfo] = &[
     CommandInfo { name: "layer.clip", summary: "Make a layer a clipping mask of the layer just below it (or release it).", args: schema!("id": r#"{"type":"integer"}"#, "clipped": r#"{"type":"boolean"}"#; required: ["id", "clipped"]), read_only: false },
     CommandInfo { name: "group.create", summary: "Put layers into a new group. Returns the id of the group.", args: schema!("ids": ids!(); required: ["ids"]), read_only: false },
     CommandInfo { name: "group.ungroup", summary: "Remove a group and keep its contents.", args: schema!("id": r#"{"type":"integer"}"#; required: ["id"]), read_only: false },
+    CommandInfo { name: "layer.copy", summary: "Copy layers (a group comes with its contents) as they look in the current variant, with their image assets, linked finishes and the fields their info blocks use. The copy stays across tabs.", args: schema!("ids": r#"{"type":"array","items":{"type":"integer"}}"#; required: ["ids"]), read_only: true },
+    CommandInfo { name: "layer.paste", summary: "Paste the copied layers into the current package (another open package too, after switching tabs). Each goes on the panel with the same name at the same place in it, or in the middle of the largest face; artwork larger than the panel is scaled down. Missing assets, finishes and info fields come along. Returns the new ids.", args: schema!(; required: []), read_only: false },
     CommandInfo { name: "decal.delete", summary: "Delete layers (a group is deleted with its contents). Locked layers are kept.", args: schema!("ids": ids!(); required: ["ids"]), read_only: false },
     CommandInfo { name: "decal.transform", summary: "Move, resize or rotate artwork. panel: panel name. at: center inside the panel's bounding box (0..1, origin bottom left). size: width and height in mm. angle: degrees, counterclockwise. back: true to place it on the back of the sheet (inside of the box). Omitted values stay as they are.", args: schema!("id": r#"{"type":"integer"}"#, "panel": r#"{"type":"string"}"#, "at": r#"{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}"#, "size": r#"{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}"#, "angle": r#"{"type":"number"}"#, "back": r#"{"type":"boolean"}"#; required: ["id"]), read_only: false },
     CommandInfo { name: "adjust.add", summary: "Add an adjustment that affects only this artwork. adjustment: {kind, ...values} as in doc.inspect (kinds: brightness_contrast, levels, curves, exposure, vibrance, hue_saturation, color_balance, black_white, photo_filter, invert, posterize, threshold, gradient_map, subject, clear_background, flatten_shading, reduce_colors).", args: schema!("id": r#"{"type":"integer"}"#, "adjustment": r#"{"type":"object"}"#; required: ["id", "adjustment"]), read_only: false },
@@ -461,6 +463,11 @@ impl App {
                 self.ungroup(index);
                 Ok(Value::Null)
             }
+            "layer.copy" => {
+                let list = self.layers_arg(args)?;
+                self.cmd_copy_layers(&list)
+            }
+            "layer.paste" => self.cmd_paste_layers(),
             "decal.delete" => {
                 let list = self.layers_arg(args)?;
                 self.select_only(list.first().copied());
