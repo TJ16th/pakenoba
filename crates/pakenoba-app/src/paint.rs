@@ -206,27 +206,34 @@ pub struct Canvas<'a> {
     pub frame: Option<Frame>,
     /// 塗り足し。あれば、柄をパネルの面のまま、切り線の外へ伸ばして描く。
     pub zone: Option<&'a BleedZone>,
+    /// 動かしている柄より下のレイヤーを描いた途中の絵を覚えて、次から使う（画面の展開図の絵だけ）。
+    pub cache: bool,
 }
 
 impl<'a> Canvas<'a> {
     /// 画面に出すための描き込み先（調整した絵を待たない）。
     pub fn screen(w: usize, h: usize, rgba: &'a mut [u8]) -> Canvas<'a> {
-        Canvas { w, h, rgba, wait: false, frame: None, zone: None }
+        Canvas { w, h, rgba, wait: false, frame: None, zone: None, cache: false }
+    }
+
+    /// 画面の展開図の絵（表か裏のまるごと）。柄を動かす間、動かしている柄より下を描き直さない。
+    pub fn sheet(w: usize, h: usize, rgba: &'a mut [u8]) -> Canvas<'a> {
+        Canvas { cache: true, ..Canvas::screen(w, h, rgba) }
     }
 
     /// 書き出すための描き込み先（調整した絵ができるまで待つ）。
     pub fn output(w: usize, h: usize, rgba: &'a mut [u8]) -> Canvas<'a> {
-        Canvas { w, h, rgba, wait: true, frame: None, zone: None }
+        Canvas { w, h, rgba, wait: true, frame: None, zone: None, cache: false }
     }
 
     /// 書き出すための描き込み先で、細かさと余白を決めたもの。
     pub fn at(frame: Frame, rgba: &'a mut [u8]) -> Canvas<'a> {
-        Canvas { w: frame.w, h: frame.h, rgba, wait: true, frame: Some(frame), zone: None }
+        Canvas { w: frame.w, h: frame.h, rgba, wait: true, frame: Some(frame), zone: None, cache: false }
     }
 
     /// `at` と同じ。塗り足しまで描く。
     pub fn bled(frame: Frame, zone: Option<&'a BleedZone>, rgba: &'a mut [u8]) -> Canvas<'a> {
-        Canvas { w: frame.w, h: frame.h, rgba, wait: true, frame: Some(frame), zone }
+        Canvas { w: frame.w, h: frame.h, rgba, wait: true, frame: Some(frame), zone, cache: false }
     }
 }
 
@@ -564,11 +571,21 @@ impl Painter<'_> {
         if placed.layer.hidden {
             return;
         }
+        let started = std::time::Instant::now();
         match placed.picture {
             Picture::Group { .. } => {}
             Picture::Adjustment => adjust_below(placed, target, scale, clip),
             _ => self.artwork(placed, target, scale, clip),
         }
+        let kind: &'static str = match placed.picture {
+            Picture::Image { .. } => "d.image",
+            Picture::Text(_) => "d.text",
+            Picture::Info(_) => "d.info",
+            Picture::Shape(_) => "d.shape",
+            Picture::Adjustment => "d.adjust",
+            _ => "d.other",
+        };
+        crate::app::profile::lap(kind, started);
     }
 
     fn artwork(&self, decal: &Placed, target: &mut [u8], scale: f32, clip: Option<&[u8]>) {
@@ -705,12 +722,16 @@ pub fn adjust_below(placed: &Placed, target: &mut [u8], scale: f32, clip: Option
 /// 柄を、展開図の画像に描く。`selected` の柄には、枠を付ける。
 /// 描くのは、`back` で指定した面（表か裏）の柄だけ。隠した柄は描かない。グループと調整レイヤーも、ここで効かせる。
 pub fn paint(surface: &Surface, tpl: &Template, decals: &[Placed], marks: Marks, back: bool, canvas: Canvas) {
-    let Canvas { w, h, rgba, wait, frame, zone } = canvas;
+    let Canvas { w, h, rgba, wait, frame, zone, cache } = canvas;
     let frame = frame.unwrap_or_else(|| Frame::screen(tpl));
     debug_assert_eq!((frame.w, frame.h), (w, h));
     let painter = Painter { surface, tpl, decals, back, w, frame, wait, zone };
     let items: Vec<usize> = (0..decals.len()).filter(|&i| decals[i].back == back).collect();
-    painter.stack(&items, rgba, 1.0, 0);
+    if cache && !wait && zone.is_none() {
+        lower_cached(&painter, &items, rgba, back);
+    } else {
+        painter.stack(&items, rgba, 1.0, 0);
+    }
     fold_into_glue_tabs(tpl, frame, rgba);
     fold_into_hidden_flaps(tpl, frame, rgba);
     for &index in &items {
@@ -718,6 +739,106 @@ pub fn paint(surface: &Surface, tpl: &Template, decals: &[Placed], marks: Marks,
         let hovered = marks.hover == Some(index) && !picked;
         if (picked || hovered) && is_artwork(&decals[index].picture) && shown_in_group(decals, index) {
             painter.marks(&decals[index], picked, rgba);
+        }
+    }
+}
+
+/// 下のレイヤーを覚えておく途中の絵（表と裏で 1 つずつ）。
+struct Lower {
+    /// 描く前の絵（紙と型紙の絵）の目印。
+    base: u64,
+    w: usize,
+    h: usize,
+    /// 覚えた所より下のレイヤーの目印。
+    keys: Vec<String>,
+    /// その所までを描いた絵。
+    rgba: Vec<u8>,
+}
+
+/// 前のフレームのレイヤーの目印（どれが変わったかを見るため）。表と裏。
+struct LastKeys {
+    keys: [Vec<String>; 2],
+    lower: [Option<Lower>; 2],
+}
+
+static LOWER: std::sync::Mutex<LastKeys> = std::sync::Mutex::new(LastKeys { keys: [Vec::new(), Vec::new()], lower: [None, None] });
+
+/// レイヤーの描き方を決めるものの目印（同じなら、同じ絵になる）。
+fn item_key(p: &Placed) -> String {
+    let l = &p.layer;
+    format!(
+        "{:?}|{}|{}|{}|{}|{:?}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}",
+        p.decal,
+        p.back,
+        crate::effects::picture_key(&p.picture, p.size),
+        l.opacity,
+        l.fill,
+        l.blend,
+        l.hidden,
+        l.clipped,
+        l.depth,
+        l.adjust,
+        l.tile,
+        l.mask.as_ref().map(|m| (Arc::as_ptr(&m.data) as usize, m.enabled, m.invert)),
+        l.vector,
+    )
+}
+
+/// 描く前の絵の目印（全体から間をあけて拾った画素）。
+fn base_sign(rgba: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    rgba.len().hash(&mut hasher);
+    let step = (rgba.len() / 4 / 4096).max(1) * 4;
+    for chunk in rgba.chunks(step) {
+        chunk[..4.min(chunk.len())].hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// 柄を動かす間は、動かしている柄（前のフレームから変わった、いちばん下のレイヤー）より下を、覚えた絵から写す。
+/// 下の大きな背景（全面の地や柄）を、毎回描き直さないので、動かすのが軽くなる。
+/// 切れ目にできるのは、グループの中でも、クリップの途中でもない所だけ。
+fn lower_cached(painter: &Painter, items: &[usize], rgba: &mut [u8], back: bool) {
+    let decals = painter.decals;
+    let keys: Vec<String> = items.iter().map(|&i| item_key(&decals[i])).collect();
+    let base = base_sign(rgba);
+    let side = usize::from(back);
+    let splittable = |s: usize| {
+        s > 0
+            && s < items.len()
+            && depth(&decals[items[s]]) == 0
+            && !decals[items[s]].layer.clipped
+            && !matches!(decals[items[s]].picture, Picture::Group { .. })
+            && depth(&decals[items[s - 1]]) == 0
+    };
+    let mut store = LOWER.lock().unwrap_or_else(|e| e.into_inner());
+    // 前のフレームから変わった、いちばん下のレイヤー。
+    let last = std::mem::take(&mut store.keys[side]);
+    let changed = if last.len() == keys.len() { keys.iter().zip(&last).position(|(a, b)| a != b) } else { None };
+    store.keys[side] = keys.clone();
+    // 覚えた絵が使えるか（大きさ、描く前の絵、その下のレイヤーが同じ）。
+    let reuse = store.lower[side].as_ref().is_some_and(|l| l.w == painter.w && l.h == painter.frame.h && l.base == base && l.keys.len() <= keys.len() && keys[..l.keys.len()] == l.keys[..] && splittable(l.keys.len()));
+    if reuse {
+        let lower = store.lower[side].as_ref().unwrap_or_else(|| unreachable!());
+        let start = lower.keys.len();
+        rgba.copy_from_slice(&lower.rgba);
+        drop(store);
+        painter.stack(&items[start..], rgba, 1.0, 0);
+        return;
+    }
+    // 変わったレイヤーがあれば、その下までを描いて覚えてから、残りを描く。
+    match changed.filter(|&s| splittable(s)) {
+        Some(s) => {
+            drop(store);
+            painter.stack(&items[..s], rgba, 1.0, 0);
+            let lower = Lower { base, w: painter.w, h: painter.frame.h, keys: keys[..s].to_vec(), rgba: rgba.to_vec() };
+            LOWER.lock().unwrap_or_else(|e| e.into_inner()).lower[side] = Some(lower);
+            painter.stack(&items[s..], rgba, 1.0, 0);
+        }
+        None => {
+            drop(store);
+            painter.stack(items, rgba, 1.0, 0);
         }
     }
 }
@@ -853,6 +974,38 @@ mod tests {
         let (x, y) = (((at[0] - tpl.min[0]) * PX_PER_MM) as usize, ((tpl.max[1] - at[1]) * PX_PER_MM) as usize);
         let o = (y * w + x) * 4;
         [rgba[o], rgba[o + 1], rgba[o + 2], rgba[o + 3]]
+    }
+
+    #[test]
+    fn 動かす柄より下を覚えて写しても_描き直したのと同じ絵になる() {
+        let tpl = Template::tuck_box(120.0, 60.0, 160.0, 0.5);
+        let thin = Template::tuck_box(120.0, 60.0, 160.0, 0.02);
+        let surface = Surface::new(&tpl, &thin);
+        let (w, h) = (((tpl.max[0] - tpl.min[0]) * PX_PER_MM).ceil() as usize, ((tpl.max[1] - tpl.min[1]) * PX_PER_MM).ceil() as usize);
+        let at = |x: f32, size: f32| Decal { panel: 0, at: [x, 0.5], size: [size, size], angle: 0.0 };
+        use pakenoba_core::project::Layer;
+        let half = Layer { opacity: 60, ..Default::default() };
+        let mut decals = vec![
+            Placed { picture: red_blue(), decal: at(0.5, 200.0), back: false, layer: Default::default() },
+            Placed { picture: red_blue(), decal: at(0.3, 30.0), back: false, layer: half.clone() },
+            Placed { picture: red_blue(), decal: at(0.6, 20.0), back: false, layer: Layer { blend: pakenoba_core::project::Blend::Multiply, ..half } },
+        ];
+        let draw = |decals: &[Placed], cached: bool| {
+            let mut image = vec![7u8; w * h * 4];
+            let canvas = if cached { Canvas::sheet(w, h, &mut image) } else { Canvas::screen(w, h, &mut image) };
+            paint(&surface, &tpl, decals, Marks::default(), false, canvas);
+            image
+        };
+        // 真ん中の柄を、何フレームか動かす（2 フレーム目から、下の絵を写す）。
+        for step in 0..4 {
+            decals[1].decal.at[0] = 0.3 + step as f32 * 0.05;
+            assert!(draw(&decals, true) == draw(&decals, false), "{step} フレーム目");
+        }
+        // 下の地を変えたら、写さずに描き直す。
+        decals[0].decal.size = [150.0, 150.0];
+        assert!(draw(&decals, true) == draw(&decals, false));
+        decals[1].decal.at[0] = 0.5;
+        assert!(draw(&decals, true) == draw(&decals, false));
     }
 
     #[test]

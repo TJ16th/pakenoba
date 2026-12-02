@@ -109,7 +109,7 @@ impl Job {
             .map(|(back, base)| {
                 let custom = base.map(|(source, size, pad)| fit_frame(&source, size, &tpl, pad, frame));
                 let (flat, solid) = compose_split(&sheet, back, custom.as_deref(), show_guides, |art| {
-                    paint(&surface, &tpl, &decals, marks, back, Canvas { w: frame.w, h: frame.h, rgba: art, wait: false, frame: Some(frame), zone: None })
+                    paint(&surface, &tpl, &decals, marks, back, Canvas { w: frame.w, h: frame.h, rgba: art, wait: false, frame: Some(frame), zone: None, cache: false })
                 });
                 SharpSide { back, frame, flat, solid }
             })

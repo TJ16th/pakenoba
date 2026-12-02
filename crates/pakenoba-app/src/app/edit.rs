@@ -39,6 +39,15 @@ pub(super) fn edit_dir() -> PathBuf {
     super::settings::data_dir().unwrap_or_else(std::env::temp_dir).join("edit")
 }
 
+impl App {
+    /// ファイルを、OS でその種類に決まっているアプリで開く。
+    pub(super) fn open_externally(&mut self, path: &Path) {
+        if let Err(e) = open_with(None, path) {
+            self.say(t!("Could not open {}: {e}", path.display()));
+        }
+    }
+}
+
 /// ファイルを、決めたアプリ（なければ、OS でその種類に決まっているアプリ）で開く。
 fn open_with(app: Option<&Path>, file: &Path) -> Result<(), String> {
     if cfg!(test) {

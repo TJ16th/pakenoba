@@ -1991,3 +1991,7 @@ blend	Color	カラー
 	Height of the block. The text shrinks to fit, down to the smallest size	枠の高さ。入らなければ、最小の大きさまで文字を縮めます
 	Label column {:.1} mm, value column {:.1} mm	見出しの列 {} mm、値の列 {} mm
 	Width of the whole table. The value column takes what the label column leaves	表ぜんたいの幅。値の列は、見出しの列の残りの幅になります
+	Open the performance log	動作の重さの記録を開く
+	Record performance	動作の重さを記録する
+	Recording performance to {}	動作の重さを {} に記録しています
+	Stopped recording performance.	動作の重さの記録を止めました。

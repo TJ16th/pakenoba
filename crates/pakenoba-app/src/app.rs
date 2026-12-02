@@ -1463,17 +1463,27 @@ impl App {
         }
         if self.art_dirty {
             let (w, h) = (self.sheet.w, self.sheet.h);
-            let (mut flat, solid) = compose_split(&self.sheet, false, self.custom[0].as_deref(), self.show_guides, |art| paint(&self.surface, &self.template, decals, marks, false, Canvas::screen(w, h, art)));
+            let t = std::time::Instant::now();
+            let (mut flat, solid) = compose_split(&self.sheet, false, self.custom[0].as_deref(), self.show_guides, |art| {
+                let t = std::time::Instant::now();
+                paint(&self.surface, &self.template, decals, marks, false, Canvas::sheet(w, h, art));
+                profile::lap("c.paint", t);
+            });
+            profile::lap("c.split", t);
+            let t = std::time::Instant::now();
             let foil = self.finish_maps(false);
             if let Some(maps) = &foil {
                 self.overlay_finishes(&mut flat, maps);
             }
+            profile::lap("c.finish", t);
             self.front_rgba = flat;
+            let t = std::time::Instant::now();
             if let Some(rs) = rs {
                 let renderer = self.renderer.get_or_insert_with(|| BoxRenderer::new(rs));
                 renderer.set_art(rs, false, w, h, solid.as_deref().unwrap_or(&self.front_rgba));
                 renderer.set_finish(rs, false, w, h, foil.as_ref());
             }
+            profile::lap("c.upload", t);
             self.art_dirty = false;
             self.front_tex_dirty = true;
             self.sharp.changed();
@@ -1485,7 +1495,7 @@ impl App {
         }
         if self.back_dirty {
             let (w, h) = (self.sheet.w, self.sheet.h);
-            let (mut flat, solid) = compose_split(&self.sheet, true, self.custom[1].as_deref(), self.show_guides, |art| paint(&self.surface, &self.template, decals, marks, true, Canvas::screen(w, h, art)));
+            let (mut flat, solid) = compose_split(&self.sheet, true, self.custom[1].as_deref(), self.show_guides, |art| paint(&self.surface, &self.template, decals, marks, true, Canvas::sheet(w, h, art)));
             let foil = self.finish_maps(true);
             if let Some(maps) = &foil {
                 self.overlay_finishes(&mut flat, maps);
@@ -1672,13 +1682,29 @@ pub(crate) mod profile {
     use std::sync::{LazyLock, Mutex};
     use std::time::Instant;
 
-    static ON: LazyLock<bool> = LazyLock::new(|| std::env::var_os("PAKENOBA_PROFILE").is_some());
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// 記録するか（PAKENOBA_PROFILE があるとき、または「ヘルプ → 動作の重さを記録する」）。
+    static ON: LazyLock<AtomicBool> = LazyLock::new(|| AtomicBool::new(std::env::var_os("PAKENOBA_PROFILE").is_some()));
+
+    pub fn on() -> bool {
+        ON.load(Ordering::Relaxed)
+    }
+
+    pub fn set(on: bool) {
+        ON.store(on, Ordering::Relaxed);
+    }
+
+    /// 記録のファイル。
+    pub fn log_path() -> Option<std::path::PathBuf> {
+        crate::app::settings::data_dir().map(|d| d.join("profile.log"))
+    }
     /// フレームの数と、区間ごとの（合計、最大）。
     type Laps = (u32, BTreeMap<&'static str, (f64, f64)>);
     static LAPS: LazyLock<Mutex<Laps>> = LazyLock::new(|| Mutex::new((0, BTreeMap::new())));
 
     pub fn lap(name: &'static str, since: Instant) {
-        if !*ON {
+        if !on() {
             return;
         }
         let ms = since.elapsed().as_secs_f64() * 1000.0;
@@ -1689,7 +1715,7 @@ pub(crate) mod profile {
     }
 
     pub fn frame_end() {
-        if !*ON {
+        if !on() {
             return;
         }
         let mut laps = LAPS.lock().unwrap_or_else(|e| e.into_inner());
@@ -1700,10 +1726,12 @@ pub(crate) mod profile {
             // Windows では窓のアプリに標準エラーがないので、ファイルにも書く（使う人のデータのフォルダの profile.log）。
             let text = format!("[profile] {}\n", line.join("  "));
             eprint!("{text}");
-            if let Some(dir) = crate::app::settings::data_dir() {
+            if let Some(path) = log_path() {
                 use std::io::Write;
-                let _ = std::fs::create_dir_all(&dir);
-                if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("profile.log")) {
+                if let Some(dir) = path.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
                     let _ = file.write_all(text.as_bytes());
                 }
             }

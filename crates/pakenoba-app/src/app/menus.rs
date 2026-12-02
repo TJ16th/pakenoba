@@ -333,6 +333,20 @@ impl App {
             if item(ui, true, t!("About PAKENOBA"), "", "") {
                 self.about_open = true;
             }
+            ui.separator();
+            // 動作の重さの記録（遅いときに、どこが重いかを調べるため）。
+            let recording = super::profile::on();
+            if check(ui, true, recording, t!("Record performance"), "", "") {
+                super::profile::set(!recording);
+                if let Some(path) = super::profile::log_path() {
+                    self.say(if recording { t!("Stopped recording performance.").to_owned() } else { t!("Recording performance to {}", path.display()) });
+                }
+            }
+            if let Some(path) = super::profile::log_path().filter(|p| p.exists())
+                && item(ui, true, t!("Open the performance log"), "", "")
+            {
+                self.open_externally(&path);
+            }
         });
     }
 
