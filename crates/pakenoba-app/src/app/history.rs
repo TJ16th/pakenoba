@@ -48,18 +48,19 @@ impl<T> History<T> {
         }
     }
 
-    /// このフレームで積んだ記録に、まだ名前がないか。
-    pub fn needs_label(&self) -> bool {
-        self.fresh && self.past.last().is_some_and(|s| s.label.is_none())
+    /// このフレームで記録を積んだか。
+    pub fn fresh(&self) -> bool {
+        self.fresh && !self.past.is_empty()
     }
 
-    /// フレームの終わり: 名前のないまま積んだ記録に、前後の違いから名前を付ける（`describe` は、変える前の状態から名前を作る）。
-    pub fn settle(&mut self, describe: impl FnOnce(&T) -> String) {
+    /// フレームの終わり: このフレームで積んだ記録の名前を、前後の違いから付け直す（`describe` は、変える前の状態から名前を作る）。
+    /// 違いから分からなければ（None）、コマンドで付けた名前のまま。
+    pub fn settle(&mut self, describe: impl FnOnce(&T) -> Option<String>) {
         if std::mem::take(&mut self.fresh)
             && let Some(last) = self.past.last_mut()
-            && last.label.is_none()
+            && let Some(label) = describe(&last.state)
         {
-            last.label = Some(describe(&last.state));
+            last.label = Some(label);
         }
     }
 
@@ -161,9 +162,9 @@ mod tests {
         history.record(0);
         history.label("足した");
         history.label("上書きしない");
-        history.settle(|_| "使わない".to_owned());
+        history.settle(|_| None);
         history.record(1);
-        history.settle(|before| format!("{before} から変えた"));
+        history.settle(|before| Some(format!("{before} から変えた")));
         // フレームが変わったあとの名前は付けない。
         history.label("あとから");
         assert_eq!(history.labels(), [Some("足した"), Some("1 から変えた")]);

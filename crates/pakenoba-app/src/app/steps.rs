@@ -9,72 +9,188 @@
 use eframe::egui;
 use pakenoba_i18n::t;
 
-use super::{App, Snapshot, icons, theme};
+use pakenoba_core::material::{Finish, FinishKind};
 
-/// 変える前 `b` と後 `a` の違いから、操作の名前を決める（コマンドを通らなかった操作のため）。
-fn describe(b: &Snapshot, a: &Snapshot) -> String {
-    let s = |text: &str| text.to_owned();
-    if !b.dims.same_layout(&a.dims) {
-        return s(t!("Changed the box type"));
+use super::{App, Snapshot, icons, theme};
+use crate::paint::Picture;
+
+/// 消したレイヤーの名前（付けた名前か、文字の 1 行目。なければ種類）。
+fn old_label(d: &super::Placed) -> String {
+    if let Some(name) = &d.layer.name {
+        return name.clone();
     }
-    if b.dims != a.dims {
-        return s(t!("Changed the dimensions"));
+    match &d.picture {
+        Picture::Text(art) => art.spec.text.lines().next().unwrap_or("").chars().take(20).collect(),
+        Picture::Shape(_) => t!("Shape").to_owned(),
+        Picture::Info(_) => t!("Info block").to_owned(),
+        Picture::Adjustment => t!("Adjustment").to_owned(),
+        _ => t!("Image").to_owned(),
     }
-    if b.variants.active != a.variants.active {
-        return s(t!("Showed another variant"));
+}
+
+/// 加工の種類の名前（「箔押し」「エンボス」など。印刷と取り違えないように、種類で呼ぶ）。
+fn finish_kind(f: &Finish) -> &'static str {
+    match (f.kind, f.deboss) {
+        (FinishKind::Foil, _) => t!("foil stamping"),
+        (FinishKind::Emboss, false) => t!("embossing"),
+        (FinishKind::Emboss, true) => t!("debossing"),
+        (FinishKind::SpotUv, _) => t!("spot UV"),
+        (FinishKind::White, _) => t!("white ink"),
     }
-    if a.variants.list.len() != b.variants.list.len() {
-        return s(if a.variants.list.len() > b.variants.list.len() { t!("Added a variant") } else { t!("Removed a variant") });
-    }
-    if a.library.len() > b.library.len() {
-        return s(t!("Imported an asset"));
-    }
-    if a.decals.len() != b.decals.len() {
-        return s(if a.decals.len() > b.decals.len() { t!("Added artwork") } else { t!("Deleted layers") });
-    }
-    let base_id = |x: &Option<super::base::BaseArt>| x.as_ref().map(|b| b.file.id().to_owned());
-    if (0..2).any(|i| base_id(&a.bases[i]) != base_id(&b.bases[i])) {
-        return s(t!("Changed the dieline artwork"));
-    }
-    if a.decals.iter().map(|d| d.layer.id).ne(b.decals.iter().map(|d| d.layer.id)) {
-        return s(t!("Changed the stacking order"));
-    }
-    let pairs = || a.decals.iter().zip(&b.decals);
-    if pairs().any(|(x, y)| !super::variants::same_picture(&x.picture, &y.picture)) {
-        return s(t!("Changed the content of a layer"));
-    }
-    if pairs().any(|(x, y)| x.decal != y.decal || x.back != y.back) {
-        return s(t!("Moved, resized or rotated"));
-    }
-    if pairs().any(|(x, y)| x.layer.hidden != y.layer.hidden) {
-        return s(t!("Showed or hid layers"));
-    }
-    if pairs().any(|(x, y)| x.layer != y.layer) {
-        return s(t!("Changed layer settings"));
-    }
-    if a.finishes.len() != b.finishes.len() {
-        return s(if a.finishes.len() > b.finishes.len() { t!("Added a finish (foil or embossing)") } else { t!("Removed a finish") });
-    }
-    if a.finishes != b.finishes {
-        return s(t!("Changed a finish"));
-    }
-    if a.info != b.info {
-        return s(t!("Changed the product information"));
-    }
-    if a.library.len() != b.library.len() {
-        return s(t!("Replaced an asset"));
-    }
-    s(t!("Changed"))
 }
 
 impl App {
     /// フレームの終わり: このフレームで積んだ記録に、まだ名前がなければ、前後の違いから付ける。
+    /// 名前は、変える前と後の違いから、何を（どのレイヤー、どの加工を）どう変えたかが分かる形で付ける
+    /// （Photoshop のヒストリーと同じく「移動」「文字の編集」のような名詞の形）。違いから分からなければ、コマンドの名前のまま。
     pub(super) fn settle_history(&mut self) {
-        if !self.history.needs_label() {
+        if !self.history.fresh() {
             return;
         }
-        let now = self.snapshot();
-        self.history.settle(|before| describe(before, &now));
+        let library = self.snapshot().library.len();
+        let mut history = std::mem::take(&mut self.history);
+        history.settle(|before| self.describe(before, library));
+        self.history = history;
+    }
+
+    /// 変える前 `b` から、いまの状態への違いの名前。分からなければ None。
+    fn describe(&self, b: &Snapshot, library: usize) -> Option<String> {
+        let a = &self.decals;
+        let named = |list: Vec<String>| -> String {
+            match list.len() {
+                0 => String::new(),
+                1 => list[0].clone(),
+                n => t!("{first} and {more} more", first = list[0], more = n - 1),
+            }
+        };
+        if !b.dims.same_layout(&self.dims) {
+            return Some(t!("Box type change").to_owned());
+        }
+        if b.dims != self.dims {
+            return Some(t!("Dimensions change").to_owned());
+        }
+        if b.variants.active != self.variants.active {
+            let name = self.active_variant().map(|v| v.name.clone()).unwrap_or_else(|| t!("Shared").to_owned());
+            return Some(t!("Variant switch ({name})"));
+        }
+        if self.variants.list.len() != b.variants.list.len() {
+            return Some(if self.variants.list.len() > b.variants.list.len() {
+                let name = self.variants.list.iter().find(|v| !b.variants.list.iter().any(|o| o.id == v.id)).map(|v| v.name.clone()).unwrap_or_default();
+                t!("New variant ({name})")
+            } else {
+                let name = b.variants.list.iter().find(|v| !self.variants.list.iter().any(|o| o.id == v.id)).map(|v| v.name.clone()).unwrap_or_default();
+                t!("Variant deleted ({name})")
+            });
+        }
+        if self.variants.list.iter().zip(&b.variants.list).any(|(x, y)| x.name != y.name) {
+            return Some(t!("Variant renamed").to_owned());
+        }
+        if library > b.library.len() {
+            return Some(t!("Asset import").to_owned());
+        }
+        let index_of = |id: u32| a.iter().position(|d| d.layer.id == id);
+        if a.len() > b.decals.len() {
+            let new: Vec<String> = (0..a.len()).filter(|&i| !b.decals.iter().any(|d| d.layer.id == a[i].layer.id)).map(|i| self.layer_label(i)).collect();
+            return Some(t!("Place ({})", named(new)));
+        }
+        if a.len() < b.decals.len() {
+            let gone: Vec<String> = b.decals.iter().filter(|d| index_of(d.layer.id).is_none()).map(old_label).collect();
+            return Some(t!("Delete layer ({})", named(gone)));
+        }
+        let base_id = |x: &Option<super::base::BaseArt>| x.as_ref().map(|b| b.file.id().to_owned());
+        if (0..2).any(|i| base_id(&self.bases[i]) != base_id(&b.bases[i])) {
+            return Some(t!("Dieline artwork change").to_owned());
+        }
+        if a.iter().map(|d| d.layer.id).ne(b.decals.iter().map(|d| d.layer.id)) {
+            let moved: Vec<String> = (0..a.len()).filter(|&i| b.decals.get(i).is_none_or(|d| d.layer.id != a[i].layer.id)).map(|i| self.layer_label(i)).take(1).collect();
+            return Some(t!("Stacking order ({})", named(moved)));
+        }
+        // ここからは、同じ並びのレイヤーの中身の違い。変わったレイヤーの名前を添える。
+        let changed = |test: &dyn Fn(&super::Placed, &super::Placed) -> bool| -> Vec<usize> { (0..a.len()).filter(|&i| test(&a[i], &b.decals[i])).collect() };
+        let names = |list: &[usize]| named(list.iter().map(|&i| self.layer_label(i)).collect());
+        let edited = changed(&|x, y| !super::variants::same_picture(&x.picture, &y.picture));
+        if let Some(&first) = edited.first() {
+            let what = match &a[first].picture {
+                Picture::Text(_) => t!("Edit text ({})", names(&edited)),
+                Picture::Shape(_) => t!("Edit shape ({})", names(&edited)),
+                Picture::Info(_) => t!("Edit info block ({})", names(&edited)),
+                Picture::Adjustment => t!("Edit adjustment ({})", names(&edited)),
+                _ => t!("Replace image ({})", names(&edited)),
+            };
+            return Some(what);
+        }
+        let flipped = changed(&|x, y| x.back != y.back);
+        if !flipped.is_empty() {
+            return Some(t!("Move to the other side ({})", names(&flipped)));
+        }
+        let placed = changed(&|x, y| x.decal != y.decal);
+        if let Some(&first) = placed.first() {
+            let (x, y) = (&a[first].decal, &b.decals[first].decal);
+            let resized = x.size != y.size;
+            let turned = x.angle != y.angle;
+            let moved = x.at != y.at || x.panel != y.panel;
+            let list = names(&placed);
+            return Some(match (moved, resized, turned) {
+                (_, false, false) => t!("Move ({list})"),
+                (false, true, false) => t!("Scale ({list})"),
+                (false, false, true) => t!("Rotate ({list})"),
+                _ => t!("Transform ({list})"),
+            });
+        }
+        let shown = changed(&|x, y| x.layer.hidden != y.layer.hidden);
+        if let Some(&first) = shown.first() {
+            return Some(if a[first].layer.hidden { t!("Hide ({})", names(&shown)) } else { t!("Show ({})", names(&shown)) });
+        }
+        let layer = |test: &dyn Fn(&pakenoba_core::project::Layer, &pakenoba_core::project::Layer) -> bool| changed(&|x, y| test(&x.layer, &y.layer));
+        for (list, label) in [
+            (layer(&|x, y| x.name != y.name), t!("Rename layer")),
+            (layer(&|x, y| x.opacity != y.opacity), t!("Opacity")),
+            (layer(&|x, y| x.fill != y.fill), t!("Fill opacity")),
+            (layer(&|x, y| x.blend != y.blend), t!("Blend mode")),
+            (layer(&|x, y| x.locked != y.locked || x.lock_pixels != y.lock_pixels || x.lock_position != y.lock_position), t!("Lock")),
+            (layer(&|x, y| x.clipped != y.clipped), t!("Clipping mask")),
+            (layer(&|x, y| x.mask != y.mask), t!("Layer mask")),
+            (layer(&|x, y| x.adjust != y.adjust), t!("Adjustment")),
+            (layer(&|x, y| x.depth != y.depth), t!("Group")),
+            (layer(&|x, y| x.tile != y.tile), t!("Repeat pattern")),
+            (layer(&|x, y| x != y), t!("Layer settings")),
+        ] {
+            if !list.is_empty() {
+                return Some(t!("{label} ({list})", list = names(&list)));
+            }
+        }
+        if self.finishes.len() != b.finishes.len() {
+            return Some(if self.finishes.len() > b.finishes.len() {
+                let i = (0..self.finishes.len()).find(|&i| !b.finishes.iter().any(|f| f.id == self.finishes[i].id)).unwrap_or(self.finishes.len() - 1);
+                t!("New {kind} ({name})", kind = finish_kind(&self.finishes[i]), name = self.finish_label(i).replace('（', "・").replace('）', ""))
+            } else {
+                let gone = b.finishes.iter().find(|f| !self.finishes.iter().any(|g| g.id == f.id)).unwrap_or(&b.finishes[0]);
+                t!("Delete {kind}", kind = finish_kind(gone))
+            });
+        }
+        if let Some(i) = (0..self.finishes.len()).find(|&i| self.finishes[i] != b.finishes[i]) {
+            let (x, y) = (&self.finishes[i], &b.finishes[i]);
+            let name = self.finish_label(i).replace('（', "・").replace('）', "");
+            return Some(if x.hidden != y.hidden {
+                if x.hidden { t!("Hide {kind} ({name})", kind = finish_kind(x)) } else { t!("Show {kind} ({name})", kind = finish_kind(x)) }
+            } else {
+                t!("Edit {kind} ({name})", kind = finish_kind(x))
+            });
+        }
+        if self.info != b.info {
+            let fields: Vec<String> = self
+                .info
+                .fields
+                .iter()
+                .filter(|f| b.info.fields.iter().find(|g| g.key == f.key) != Some(f))
+                .map(|f| if f.label.trim().is_empty() { f.key.clone() } else { f.label.trim().to_owned() })
+                .collect();
+            return Some(if self.info.fields.len() != b.info.fields.len() || fields.is_empty() { t!("Product information fields").to_owned() } else { t!("Edit product information ({})", named(fields)) });
+        }
+        if library != b.library.len() {
+            return Some(t!("Asset replaced").to_owned());
+        }
+        None
     }
 
     /// 履歴の `target` 番目（0 は開いたとき）の状態まで、まとめて戻す（進む）。
@@ -89,7 +205,7 @@ impl App {
 
     /// 右の列の「履歴」のタブの中身。
     pub(super) fn history_list(&mut self, ui: &mut egui::Ui) {
-        let labels: Vec<String> = self.history.labels().into_iter().map(|l| l.unwrap_or(t!("Changed")).to_owned()).collect();
+        let labels: Vec<String> = self.history.labels().into_iter().map(|l| l.unwrap_or(t!("Edit")).to_owned()).collect();
         let current = self.history.depth();
         let first = if self.history.trimmed { t!("(Earlier steps are no longer kept)") } else { t!("Opened") };
         let mut jump = None;
@@ -173,7 +289,11 @@ mod tests {
         app.decals[0].decal.at[0] += 0.1;
         app.settle_history();
         let labels: Vec<String> = app.history.labels().into_iter().map(|l| l.unwrap().to_owned()).collect();
-        assert_eq!(labels, [t!("Added artwork"), t!("Showed or hid layers"), t!("Moved, resized or rotated")]);
+        // 名前は、何をどう変えたか（どのレイヤーか）まで分かる形。
+        let added = (0..app.decals.len()).rfind(|&i| matches!(app.decals[i].picture, crate::paint::Picture::Logo)).map(|i| app.layer_label(i)).unwrap();
+        let first = app.layer_label(0);
+        let shown = if app.decals[0].layer.hidden { t!("Hide ({})", first) } else { t!("Show ({})", first) };
+        assert_eq!(labels, [t!("Place ({})", added), shown, t!("Move ({list})", list = first)]);
         // 1 つ目のあと（柄を足したあと）まで戻す。
         app.jump_history(1);
         assert_eq!(app.history.depth(), 1);

@@ -180,7 +180,7 @@
 	The previously saved file is unchanged.	前に保存したファイルは、そのまま残っています。
 	{}{} - PAKENOBA	{}{} - パケノバ
 	File	ファイル
-	New project	新しい案件
+	New project	新規作成
 	Open…	開く…
 	Recent projects	最近使った案件
 	None yet	まだありません
@@ -885,48 +885,48 @@ blend	Color	カラー
 	"{key}" (a number) is missing	「{key}」（数）がありません
 	"{key}" (text) is missing	「{key}」（文字）がありません
 	"{key}" (true or false) is missing	「{key}」（true か false）がありません
-	Added a mask	マスクを足した
-	Added an adjustment	調整を足した
-	Added an adjustment layer	調整レイヤーを足した
-	Added artwork	柄を置いた
+	Added a mask	マスクの追加
+	Added an adjustment	調整の追加
+	Added an adjustment layer	調整レイヤーの追加
+	Added artwork	柄の配置
 	Adjustments for one artwork can only be added to artwork. Use adjustment_layer.add instead.	柄だけの調整は、柄にだけ足せます。かわりに adjustment_layer.add を使ってください。
 	Agent ({name})	エージェント（{name}）
-	Changed an adjustment	調整を変えた
-	Changed the blend mode	描画モードを変えた
-	Changed the clipping mask	クリッピングマスクを変えた
-	Changed the fill	塗りを変えた
-	Changed the opacity	不透明度を変えた
-	Changed the stacking order	重なり順を変えた
+	Changed an adjustment	調整の変更
+	Changed the blend mode	描画モードの変更
+	Changed the clipping mask	クリッピングマスクの変更
+	Changed the fill	塗りの不透明度の変更
+	Changed the opacity	不透明度の変更
+	Changed the stacking order	重なり順の変更
 	Could not add the adjustment layer	調整レイヤーを足せませんでした
 	Could not make a mask for this artwork	この柄のマスクを作れませんでした
 	Could not make the group	グループを作れませんでした
 	Could not make the group (groups can be nested up to {} levels)	グループを作れませんでした（グループの入れ子は {} 段まで）
-	Deleted a mask	マスクを消した
-	Deleted layers	レイヤーを消した
+	Deleted a mask	マスクの削除
+	Deleted layers	レイヤーの削除
 	Give at least one of "all", "pixels" and "position"	「all」「pixels」「position」のどれかを書いてください
-	Grouped layers	グループにまとめた
+	Grouped layers	グループ化
 	Groups and adjustment layers have no position	グループと調整レイヤーには、場所がありません
-	Inverted a mask	マスクを反転した
+	Inverted a mask	マスクの反転
 	Layer ids are numbers	レイヤーの印は数です
 	Layer {} has no adjustment number {at}	レイヤー {} に、{at} 番の調整はありません
 	Layer {} has no mask	レイヤー {} にはマスクがありません
 	Layer {} is locked	レイヤー {} はロックしています
 	Layer {} is not a group	レイヤー {} はグループではありません
-	Locked or unlocked layers	ロックを変えた
+	Locked or unlocked layers	レイヤーのロック
 	MCP ({name})	MCP（{name}）
 	Masks can only be added to artwork	マスクは柄にだけ足せます
-	Moved, resized or rotated	動かした・大きさや向きを変えた
+	Moved, resized or rotated	移動・拡大縮小・回転
 	Nothing recorded yet. Changes to layers, adjustments, masks and artwork appear here, newest first.	まだ記録はありません。レイヤー、調整、マスク、柄を変えると、新しい順にここに並びます。
 	Only groups can use pass through	「通過」はグループだけで使えます
 	Operation history	操作の記録
 	Record operations	操作を記録する
-	Removed an adjustment	調整を外した
-	Renamed a layer	名前を変えた
-	Reordered adjustments	調整の順を変えた
+	Removed an adjustment	調整の削除
+	Renamed a layer	レイヤー名の変更
+	Reordered adjustments	調整の並べ替え
 	Save Without History…	記録を外して保存…
 	Saving without the operation history. The history of this project was cleared.	操作の記録を外して保存します。この案件の記録は消しました。
-	Selected layers	レイヤーを選んだ
-	Showed or hid layers	表示を切り替えた
+	Selected layers	レイヤーの選択
+	Showed or hid layers	レイヤーの表示・非表示
 	The history is saved in the project file. To give the file to someone without it, use File → Save Without History…	記録は案件のファイルに入ります。記録なしで人に渡すときは「ファイル」→「記録を外して保存…」を使ってください。
 	The image of layer {} is locked	レイヤー {} の画像はロックしています
 	The operation history could not be read, so it was left out	操作の記録を読めなかったので、外しました
@@ -934,9 +934,9 @@ blend	Color	カラー
 	There is no layer with id {id}	印が {id} のレイヤーはありません
 	There is no panel named "{panel}"	「{panel}」という面はありません
 	This adjustment works on one picture as a whole, so it cannot be an adjustment layer	この調整は 1 枚の絵の全体を見て決めるので、調整レイヤーにはできません
-	Turned a mask on or off	マスクを切り替えた
-	Turned an adjustment on or off	調整を切り替えた
-	Ungrouped	グループを解いた
+	Turned a mask on or off	マスクのオン・オフ
+	Turned an adjustment on or off	調整のオン・オフ
+	Ungrouped	グループ解除
 	Unknown adjustment "{}"	「{}」という調整は知りません
 	Unknown blend mode "{key}"	「{key}」という描画モードは知りません
 	Unknown command "{name}"	「{name}」というコマンドは知りません
@@ -960,26 +960,26 @@ blend	Color	カラー
 	AI (the agent and MCP) can read and write files only in these folders, and never overwrites a file.	AI（エージェントと MCP）がファイルを読み書きできるのは、ここにあるフォルダの中だけです。ファイルの上書きはしません。
 	Allow a folder…	フォルダを許す…
 	Cannot find {}: {e}	{} が見つかりません: {e}
-	Changed a shape	図形を変えた
-	Changed text	文字を変えた
-	Changed the box type	箱の型を変えた
-	Changed the dimensions	寸法を変えた
+	Changed a shape	図形の編集
+	Changed text	文字の編集
+	Changed the box type	箱の種類の変更
+	Changed the dimensions	寸法の変更
 	Choose a folder AI may use	AI が使えるフォルダを選ぶ
 	Colors are written like "#1a2b3c"	色は「#1a2b3c」のように書きます
 	Could not import {}	{} を取り込めませんでした
 	Could not open a new tab	新しいタブを開けませんでした
-	Exported the dieline (PSD)	型紙（PSD）を書き出した
-	Exported the full-size dieline (PDF)	実寸の型紙（PDF）を書き出した
+	Exported the dieline (PSD)	型紙（PSD）の書き出し
+	Exported the full-size dieline (PDF)	実寸の型紙（PDF）の書き出し
 	Folders AI may use	AI が使えるフォルダ
 	Give exactly one of "asset", "builtin", "text" and "shape"	「asset」「builtin」「text」「shape」のどれか 1 つを書いてください
 	Give the full path of the file	ファイルの場所を、はじめから書いてください
-	Imported an asset	素材を取り込んだ
+	Imported an asset	素材の読み込み
 	Layer {} is not a shape	レイヤー {} は図形ではありません
 	Layer {} is not text	レイヤー {} は文字ではありません
 	No folders are allowed for AI yet. The user can allow folders in Edit > Preferences > Folders AI may use (or with --allow when starting the MCP server).	AI が使えるフォルダが、まだありません。「編集」→「環境設定」→「AI が使えるフォルダ」で許せます（MCP のサーバーなら、起動のときの --allow でも）。
-	Opened a project	案件を開いた
+	Opened a project	案件を開く
 	Prisms have 3, 5, 6 or 8 sides	角柱の角は 3、5、6、8 のどれかです
-	Saved as	名前を付けて保存した
+	Saved as	別名で保存
 	Stop allowing this folder	このフォルダを許すのをやめる
 	The text is empty	文字が空です
 	There is no asset with that index (see asset.list)	その番号の素材はありません（asset.list で確かめてください）
@@ -1042,13 +1042,13 @@ blend	Color	カラー
 	The list of saved versions could not be read, so the versions were left out	版の一覧を読めなかったので、版を外しました
 	The version "{}" could not be read, so it was left out ({e})	版「{}」を読めなかったので、外しました（{e}）
 	Versions	版
-	Went back to a version	版に戻した
+	Went back to a version	版に戻す
 	Went back to the version "{}". Ctrl+Z undoes it.	版「{}」に戻しました。Ctrl+Z で元に戻せます。
 	auto	自動
 	e.g. First draft for the client	例: 客先への初稿
 	{when} · {layers} layer(s)	{when} ・ レイヤー {layers} 個
 	{} (version)	{}（版）
-	Kept a version	版を残した
+	Kept a version	版を残す
 	Could not keep a version	版を残せませんでした
 	"name" is missing	「name」がありません
 	{missing} project(s) could not be found (moved or deleted).	{missing} 件の案件が見つかりません（動かしたか、消したもの）。
@@ -1080,7 +1080,7 @@ blend	Color	カラー
 	Turn the box 90 degrees toward you, over the top	箱を手前へ 90 度回す（上を越えて回せる）
 	Up 90°	奥へ 90°
 	Turn the box 90 degrees away from you, over the bottom	箱を奥へ 90 度回す（下を越えて回せる）
-	Changed the paper or coating	紙かコートを変えた
+	Changed the paper or coating	紙・コートの変更
 	Unknown paper "{key}"	知らない紙です（{key}）
 	Unknown coating "{key}"	知らないコートです（{key}）
 	Environment	景色
@@ -1137,9 +1137,9 @@ blend	Color	カラー
 	Emboss (raise)	エンボス（浮かせる）
 	Deboss (press in)	デボス（へこませる）
 	Finish (the linked artwork is gone)	加工（つないでいた柄がありません）
-	Added a finish (foil or embossing)	加工を付けた（箔かエンボス）
-	Changed a finish	加工を変えた
-	Removed a finish	加工を外した
+	Added a finish (foil or embossing)	箔押し・エンボスなどの追加
+	Changed a finish	箔押し・エンボスなどの変更
+	Removed a finish	箔押し・エンボスなどの削除
 	Spot UV (gloss)	部分 UV ニス（グロス）
 	Spot UV (matte)	部分 UV ニス（マット）
 	White ink	白版
@@ -1160,7 +1160,7 @@ blend	Color	カラー
 	Could not save the print-ready PDF: {e}	入稿用の PDF を保存できませんでした: {e}
 	Cut lines are the spot color "Die Cut" and fold lines "Crease". Every plate is set to overprint. The last page lists the finishes, heights and edges.	切り線は特色「Die Cut」、折り線は「Crease」で入ります。版はどれもオーバープリントです。最後のページに、加工と高さ、縁の幅を載せます。
 	Each plate is a spot color channel in the PSD (and a spot color with overprint in the print-ready PDF). Black in the channel is where the finish goes.	版は、PSD ではスポットカラーチャンネル（入稿用の PDF では、オーバープリントの特色）です。チャンネルの黒い所が加工の場所です。
-	Exported the print-ready PDF	入稿用の PDF を書き出した
+	Exported the print-ready PDF	入稿用 PDF の書き出し
 	Finishes for this dieline (PAKENOBA)	この型紙の加工（PAKENOBA）
 	Makes a PDF to hand to a print shop: one full-size page per side, with the cut and fold lines and each finish as its own spot color plate.	印刷所へ渡す PDF を作ります。面ごとに実寸で 1 ページ、切り線と折り線と、加工ごとの特色の版が入ります。
 	Plates: {}	版: {}
@@ -1572,10 +1572,10 @@ blend	Color	カラー
 	The one shown	表示中のもの
 	Only "{shown}", as it is on screen now	「{shown}」だけを、いまの画面のとおりに
 	One file for each variant, with the variant name added to the file name	バリエーションごとに 1 ファイル。ファイルの名前に、バリエーションの名前を足します
-	Showed another variant	別のバリエーションを表示
-	Added a variant	バリエーションを追加
-	Renamed a variant	バリエーションの名前を変更
-	Removed a variant	バリエーションを削除
+	Showed another variant	バリエーションの切り替え
+	Added a variant	バリエーションの追加
+	Renamed a variant	バリエーションの名前の変更
+	Removed a variant	バリエーションの削除
 	There is no variant {}	バリエーション {} はありません
 	"id" is a variant id or null	"id" はバリエーションの id か null です
 	"variants" is shown or all, not "{other}"	"variants" は shown か all です（"{other}" ではなく）
@@ -1587,14 +1587,14 @@ blend	Color	カラー
 	A {} barcode has {} digits ({} without the check digit), not {}	{} のバーコードは {} 桁です（チェックディジットなしで {} 桁）。{} 桁ではありません
 	Add a field	項目を追加
 	Add fields from a template	ひな形から項目を追加
-	Added product information fields	表示データの項目を追加
+	Added product information fields	表示データの項目の追加
 	All fields, in order	すべての項目（表示データの順）
 	Appliance (EU product safety)	家電（EU 向け・製品安全）
 	Appliance (Japan)	家電（日本向け）
 	Areas on the package where the product information goes.	パッケージの上で、製品の情報を入れる場所です。
 	Back to the shared value	共通の値に戻す
-	Changed an info block	表示枠を変更
-	Changed the product information	表示データを変更
+	Changed an info block	表示枠の編集
+	Changed the product information	表示データの編集
 	Contact	問い合わせ先
 	Country of origin	原産国
 	Edit the contents…	中身を編集…
@@ -1603,7 +1603,7 @@ blend	Color	カラー
 	Frame and row lines	枠線と行の区切り線
 	Give a label or a key	見出しか、項目の名前を指定してください
 	Import CSV…	CSV を読み込む…
-	Imported product information	表示データを流し込み
+	Imported product information	表示データの流し込み
 	Imported {} value(s)	{} 個の値を入れました
 	Info block	表示枠
 	Info blocks	表示枠
@@ -1621,13 +1621,13 @@ blend	Color	カラー
 	Number (the check digit is added when left out)	番号（チェックディジットは、省けば足します）
 	Opens the Info step, where the product information is entered	製品の情報を入れる「表示」の工程を開きます
 	Place an info block	表示枠を置く
-	Placed an info block	表示枠を配置
+	Placed an info block	表示枠の配置
 	Printed as {}	{} として印刷します
 	Product information	表示データ
 	Product	品名
 	Rating	定格
 	Remove this field	この項目を削除
-	Removed a product information field	表示データの項目を削除
+	Removed a product information field	表示データの項目の削除
 	Showing the shared values. Pick a variant at the top to change its values only.	共通の値を表示しています。上でバリエーションを選ぶと、その値だけを変えられます。
 	Smallest size	最小の大きさ
 	Text size	文字の大きさ
@@ -1720,7 +1720,7 @@ blend	Color	カラー
 	識別表示（プラ、紙）、小形二次電池	識別表示（プラ、紙）、小形二次電池
 	A series groups several packages (sizes, flavours, a product line) and shares information such as the company, contacts and common notes. Values set in the series are used by every package in it; a package can still set its own.	シリーズは、いくつものパッケージ（サイズ違い、味違い、製品のラインナップ）を束ね、事業者、問い合わせ先、共通の注意書きなどの情報を共有します。シリーズで決めた値は、入っているすべてのパッケージで使われます。パッケージごとに値を変えることもできます。
 	Back to the series value	シリーズの値に戻す
-	Changed the series information	シリーズの表示データを変更
+	Changed the series information	シリーズの表示データの編集
 	Choose a series	シリーズを選ぶ
 	Copy of the series information from {}	{} のシリーズの表示データの写し
 	Could not save {}: {e}	{} を保存できませんでした: {e}
@@ -1728,11 +1728,11 @@ blend	Color	カラー
 	Find the series file…	シリーズのファイルを探す…
 	Inherited from the series. Changing the value here overrides it for this package	シリーズから受け継いだ値です。ここで変えると、このパッケージだけ上書きします
 	Join a series…	シリーズに入る…
-	Joined a series	シリーズに参加
+	Joined a series	シリーズに入る
 	Joined the series {}	シリーズ {} に入りました
 	Leave the series	シリーズから抜ける
-	Left the series	シリーズから抜けました
-	Made a series	シリーズを作成
+	Left the series	シリーズから抜ける
+	Made a series	シリーズの作成
 	Made the series {}	シリーズ {} を作りました
 	Makes a series file and puts this package in it. Fields marked below move to the series	シリーズのファイルを作り、このパッケージを入れます。下で印を付けた項目は、シリーズへ移します
 	Move to the new series (shared by every package):	新しいシリーズへ移す項目（すべてのパッケージで共有）:
@@ -1767,7 +1767,7 @@ blend	Color	カラー
 	Could not make the folder {}: {e}	フォルダ {} を作れませんでした: {e}
 	No layout.json was found beside the image. Save the flat layout first, and keep layout.json in the same folder as the generated image.	絵の隣に layout.json が見つかりません。先に平らな並べ絵を保存し、生成した絵と同じフォルダに layout.json を置いてください。
 	Put a generated flat layout on the faces…	生成した並べ絵を面へ貼る…
-	Put a generated image on the faces	生成した絵を面へ貼る
+	Put a generated image on the faces	生成した絵を面に貼る
 	Save a flat layout (GPT Image, Nano Banana)…	平らな並べ絵を保存（GPT Image、Nano Banana）…
 	Saved the flat layout ({} x {}) and a prompt draft in {}.	平らな並べ絵（{} x {}）と指示文の下書きを {} に保存しました。
 	The box in the generated image is out of place ({:.0}% overlap with the mask; {:.0}% or more is needed). Generate again keeping the box exactly where it is, or use the flat layout. To put it on anyway, pass force.	生成した絵の箱がずれています（マスクとの重なり {:.0}%、{:.0}% 以上が必要）。箱の位置を変えないように作り直すか、平らな並べ絵を使ってください。それでも貼るなら force を付けてください。
@@ -1821,15 +1821,10 @@ blend	Color	カラー
 	This layer shows only in this variant. Show it in every variant and in Shared	このレイヤーは、このバリエーションにだけ出ています。すべてのバリエーションと共通に出します
 	◆ Editing the variant {name}	◆ バリエーション「{name}」を編集中
 	(Earlier steps are no longer kept)	（これより前の手順は残っていません）
-	Changed	変更
-	Changed layer settings	レイヤーの設定を変えた
-	Changed the content of a layer	レイヤーの中身を変えた
-	Changed the dieline artwork	展開図の絵を変えた
 	Click to go back to right after this step (Ctrl+Z steps back one at a time)	押すと、この手順のすぐあとまで戻ります（Ctrl+Z は 1 つずつ戻ります）
 	Click to redo up to this step	押すと、この手順までやり直します
 	Opened	開いたとき
 	Redo (Ctrl+Shift+Z)	やり直す（Ctrl+Shift+Z）
-	Replaced an asset	素材を差し替えた
 	The state you see now	いまの状態
 	Undo (Ctrl+Z)	元に戻す（Ctrl+Z）
 	Undo history	作業の履歴
@@ -1912,3 +1907,51 @@ blend	Color	カラー
 	color-vision	色の見え方
 	Color vision check	色の見え方の確かめ
 	PNG · P, D, T types and grayscale	PNG · P 型、D 型、T 型、白黒
+	Adjustment	調整
+	Opacity	不透明度
+	Lock	ロック
+	Asset import	素材の読み込み
+	Asset replaced	素材の差し替え
+	Blend mode	描画モード
+	Box type change	箱の種類の変更
+	Clipping mask	クリッピングマスク
+	Delete layer ({})	レイヤーの削除（{}）
+	Delete {kind}	{kind}の削除
+	Dieline artwork change	展開図の絵の変更
+	Dimensions change	寸法の変更
+	Edit adjustment ({})	調整の編集（{}）
+	Edit info block ({})	表示枠の編集（{}）
+	Edit product information ({})	表示データの編集（{}）
+	Edit shape ({})	図形の編集（{}）
+	Edit text ({})	文字の編集（{}）
+	Edit {kind} ({name})	{kind}の変更（{name}）
+	Fill opacity	塗りの不透明度
+	Hide ({})	レイヤーを隠す（{}）
+	Hide {kind} ({name})	{kind}を隠す（{name}）
+	Layer mask	レイヤーマスク
+	Layer settings	レイヤーの設定
+	Move ({list})	移動（{list}）
+	Move to the other side ({})	表と裏の入れ替え（{}）
+	New variant ({name})	バリエーションの追加（{name}）
+	New {kind} ({name})	{kind}の追加（{name}）
+	Place ({})	配置（{}）
+	Product information fields	表示データの項目の変更
+	Rename layer	レイヤー名の変更
+	Repeat pattern	繰り返し
+	Replace image ({})	画像の差し替え（{}）
+	Rotate ({list})	回転（{list}）
+	Scale ({list})	拡大・縮小（{list}）
+	Show ({})	レイヤーを出す（{}）
+	Show {kind} ({name})	{kind}を出す（{name}）
+	Stacking order ({})	重なり順の変更（{}）
+	Transform ({list})	変形（{list}）
+	Variant deleted ({name})	バリエーションの削除（{name}）
+	Variant renamed	バリエーションの名前の変更
+	Variant switch ({name})	バリエーションの切り替え（{name}）
+	debossing	デボス
+	embossing	エンボス
+	foil stamping	箔押し
+	spot UV	部分 UV ニス
+	white ink	白版
+	{first} and {more} more	{first} ほか {more} 件
+	{label} ({list})	{label}（{list}）
