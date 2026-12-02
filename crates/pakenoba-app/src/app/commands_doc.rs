@@ -165,7 +165,7 @@ fn shrink(w: usize, h: usize, rgba: &[u8], max: usize) -> (usize, usize, Vec<u8>
 
 /// 表示枠の設定の JSON。
 pub(super) fn slot_json(slot: &pakenoba_core::info::InfoSlot) -> Value {
-    json!({ "fields": slot.fields, "title": slot.title, "font": slot.font, "text_size": slot.size, "min_size": slot.min_size, "frame": slot.frame, "mark_size": slot.mark_size, "color": hex(slot.color) })
+    json!({ "fields": slot.fields, "title": slot.title, "font": slot.font, "text_size": slot.size, "min_size": slot.min_size, "frame": slot.frame, "mark_size": slot.mark_size, "color": hex(slot.color), "fill": slot.fill.map(hex), "head_fill": slot.head_fill.map(hex), "title_fill": slot.title_fill.map(hex) })
 }
 
 /// 表示枠の設定に、引数の値を重ねる。
@@ -197,6 +197,12 @@ fn merge_slot(mut slot: pakenoba_core::info::InfoSlot, args: &Value) -> Result<p
     }
     if let Some(c) = args.get("color") {
         slot.color = color(c)?.unwrap_or(slot.color);
+    }
+    // 塗り（null か "none" で塗らない）。
+    for (key, value) in [("fill", &mut slot.fill), ("head_fill", &mut slot.head_fill), ("title_fill", &mut slot.title_fill)] {
+        if let Some(v) = args.get(key) {
+            *value = if v.as_str() == Some("none") { None } else { color(v)? };
+        }
     }
     Ok(slot)
 }
@@ -773,6 +779,14 @@ impl App {
                 self.decals[index].picture = Picture::Info(std::sync::Arc::new(crate::infoblock::InfoArt::waiting(&slot)));
                 self.refresh_info();
                 Ok(self.layer_json(index))
+            }
+            "info_block.split_codes" => {
+                let index = self.layer_arg(args)?;
+                if !matches!(self.decals[index].picture, Picture::Info(_)) {
+                    return Err(t!("Layer {} is not an info block", self.decals[index].layer.id));
+                }
+                let new = self.split_codes(index).ok_or_else(|| t!("This info block does not hold both a barcode (or QR code) and other fields").to_owned())?;
+                Ok(self.layer_json(new))
             }
             "variant.list" => {
                 let super::variants::Parts { decals: shared, list, .. } = self.variant_parts();

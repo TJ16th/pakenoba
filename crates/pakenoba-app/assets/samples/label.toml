@@ -1,0 +1,148 @@
+format = "pakenoba-project"
+version = 1
+written_by = "pakenoba 0.1.1"
+info_rule = "custom"
+info_rule_pt = 6.0
+
+[shape]
+kind = "tuck_box"
+width = 200.0
+depth = 160.0
+height = 85.0
+thickness = 0.5
+bulge = 40.0
+roof = 45.0
+
+[[decal]]
+id = 1
+panel = "背面"
+at = [0.5, 0.5]
+size = [400.0, 400.0]
+angle = 0.0
+back = false
+
+[decal.shape]
+kind = "rect"
+fill = "#14213d"
+stroke_width = 1.0
+
+[[decal]]
+id = 2
+panel = "正面"
+at = [0.5, 0.5]
+size = [400.0, 400.0]
+angle = 0.0
+back = false
+
+[decal.shape]
+kind = "rect"
+fill = "#14213d"
+stroke_width = 1.0
+
+[[decal]]
+id = 3
+panel = "正面"
+at = [0.5, 0.6]
+size = [90.0, 14.0]
+angle = 0.0
+back = false
+
+[decal.text]
+font = ""
+text = "USB SPEAKER"
+size = 9.0
+color = "#ffffff"
+leading = 1.5
+
+[[decal]]
+id = 4
+panel = "正面"
+at = [0.5, 0.48]
+size = [40.0, 8.0]
+angle = 0.0
+back = false
+
+[decal.text]
+font = ""
+text = "USP-01"
+size = 5.0
+color = "#fca311"
+leading = 1.5
+
+[[decal]]
+id = 5
+panel = "背面"
+at = [0.3, 0.5]
+size = [96.0, 66.0]
+angle = 0.0
+back = false
+
+[decal.info]
+fields = ["product", "model", "rating", "origin", "maker", "address", "contact"]
+title = "仕様"
+size = 2.5
+min_size = 1.94
+color = "#1a1a1a"
+fill = "#ffffff"
+head_fill = "#e8edf3"
+title_fill = "#fca311"
+
+[[decal]]
+id = 6
+panel = "背面"
+at = [0.8553616, 0.27906978]
+size = [42.0, 32.0]
+angle = 0.0
+back = false
+
+[decal.info]
+fields = ["jan"]
+size = 2.5
+min_size = 1.94
+color = "#1a1a1a"
+no_frame = true
+
+[[info]]
+key = "product"
+label = "品名"
+value = "USB スピーカー"
+required = true
+
+[[info]]
+key = "model"
+label = "型番"
+value = "USP-01/BK"
+required = true
+
+[[info]]
+key = "rating"
+label = "定格"
+value = "DC 5 V 2 A（USB 給電）"
+required = true
+
+[[info]]
+key = "origin"
+label = "原産国"
+value = "中国"
+
+[[info]]
+key = "maker"
+label = "製造者・販売者"
+value = "株式会社パケノバ"
+required = true
+
+[[info]]
+key = "address"
+label = "住所"
+value = "〒100-0001 東京都千代田区千代田 1-1"
+
+[[info]]
+key = "contact"
+label = "問い合わせ先"
+value = "support@example.com"
+
+[[info]]
+key = "jan"
+label = "JAN コード"
+value = "490123456789"
+kind = "ean13"

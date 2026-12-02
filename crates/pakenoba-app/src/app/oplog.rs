@@ -28,6 +28,7 @@ pub(super) fn command_label(name: &str) -> String {
         "info.import" => t!("Imported product information"),
         "info_block.add" => t!("Placed an info block"),
         "info_block.set" => t!("Changed an info block"),
+        "info_block.split_codes" => t!("Moved the barcode to its own block"),
         "variant.add" => t!("Added a variant"),
         "variant.rename" => t!("Renamed a variant"),
         "variant.remove" => t!("Removed a variant"),

@@ -1958,3 +1958,14 @@ blend	Color	カラー
 	Fields	項目
 	Move up	上へ
 	Move down	下へ
+	A fill color of info block {number} cannot be read, so it is not filled	ラベル枠 {number} の塗りの色が読めないので、塗りません
+	Fill the band behind the title	見出しの後ろの帯を塗る
+	Fill the cells of the label column (left)	左の見出しの列のセルを塗る
+	Fill the whole block. Text on a dark fill is drawn in white	枠全体を塗る。暗い塗りの上の文字は白になります
+	Label column	見出しの列
+	Label sampler (info table with fills, barcode on its own)	ラベルの見本（塗りのある表、別の枠のバーコード）
+	Move the barcode to its own block	バーコードを別の枠に分ける
+	The barcode usually goes on its own at the lower right of the back, apart from the information table. Makes a block with only the barcode and QR code there	バーコードは、表とは分けて、裏面の右下に置くのがふつうです。そこに、バーコードと QR コードだけの枠を作ります
+	This info block does not hold both a barcode (or QR code) and other fields	このラベル枠には、バーコード（か QR コード）とほかの項目の両方が入っていません
+	Title band	見出しの帯
+	Moved the barcode to its own block	バーコードを別の枠に分ける

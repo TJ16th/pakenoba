@@ -224,6 +224,38 @@ impl App {
                 ui.label(t!("Lines"));
                 changed |= ui.checkbox(&mut slot.frame, t!("Frame and row lines")).changed();
                 ui.end_row();
+                // 塗り: 枠全体の地、見出しの列、いちばん上の見出しの帯。暗い塗りの上の文字は白になる。
+                for (label, tip, which) in [
+                    (t!("Background"), t!("Fill the whole block. Text on a dark fill is drawn in white"), 0),
+                    (t!("Label column"), t!("Fill the cells of the label column (left)"), 1),
+                    (t!("Title band"), t!("Fill the band behind the title"), 2),
+                ] {
+                    ui.label(label);
+                    let value = match which {
+                        0 => &mut slot.fill,
+                        1 => &mut slot.head_fill,
+                        _ => &mut slot.title_fill,
+                    };
+                    ui.horizontal(|ui| {
+                        let mut on = value.is_some();
+                        if ui.checkbox(&mut on, "").on_hover_text(tip).changed() {
+                            *value = on.then_some(match which {
+                                0 => [255, 255, 255],
+                                1 => [235, 235, 235],
+                                _ => [30, 30, 30],
+                            });
+                            changed = true;
+                        }
+                        if let Some(c) = value {
+                            let mut color = egui::Color32::from_rgb(c[0], c[1], c[2]);
+                            if ui.color_edit_button_srgba(&mut color).changed() {
+                                *c = [color.r(), color.g(), color.b()];
+                                changed = true;
+                            }
+                        }
+                    });
+                    ui.end_row();
+                }
             });
             // 入れる項目。
             ui.add_space(4.0);
@@ -253,6 +285,18 @@ impl App {
             }
         });
         slot.min_size = slot.min_size.min(slot.size);
+        // バーコードと QR コードを、別の枠に分ける（JAN は裏面の右下に、一括表示とは分けて置くことが多い）。
+        let info = self.effective_info();
+        let codes_inside = slot.pick(&info).iter().any(|f| matches!(f.kind, FieldKind::Barcode(_) | FieldKind::Qr));
+        let others_inside = slot.pick(&info).iter().any(|f| !matches!(f.kind, FieldKind::Barcode(_) | FieldKind::Qr));
+        let mut split = false;
+        if codes_inside && others_inside && !locked {
+            ui.add_space(4.0);
+            split = ui
+                .button(t!("Move the barcode to its own block"))
+                .on_hover_text(t!("The barcode usually goes on its own at the lower right of the back, apart from the information table. Makes a block with only the barcode and QR code there"))
+                .clicked();
+        }
         // 組んだ結果。
         ui.add_space(4.0);
         if (art.used_size - art.slot.size).abs() > 0.01 && !art.overflow {
@@ -270,7 +314,43 @@ impl App {
                 self.history.record(earlier);
             }
             self.editing = true;
+        } else if split {
+            self.split_codes(index);
         }
+    }
+
+    /// 枠 `index` のバーコードと QR コードを、同じ面の右下の、別の枠に分ける（元に戻す記録は 1 回）。新しい枠の番号。
+    pub(super) fn split_codes(&mut self, index: usize) -> Option<usize> {
+        let Some(Picture::Info(art)) = self.decals.get(index).map(|d| &d.picture) else { return None };
+        let slot = art.slot.clone();
+        let info = self.effective_info();
+        let picked: Vec<&InfoField> = slot.pick(&info);
+        let is_code = |f: &InfoField| matches!(f.kind, FieldKind::Barcode(_) | FieldKind::Qr);
+        let codes: Vec<String> = picked.iter().filter(|f| is_code(f)).map(|f| f.key.clone()).collect();
+        let rest: Vec<String> = picked.iter().filter(|f| !is_code(f)).map(|f| f.key.clone()).collect();
+        if codes.is_empty() || rest.is_empty() {
+            return None;
+        }
+        let outer = self.undo_batch.is_some();
+        if !outer {
+            self.undo_batch = Some(false);
+        }
+        self.checkpoint();
+        self.set_slot(index, InfoSlot { fields: rest, ..slot.clone() });
+        let panel = self.decals[index].decal.panel;
+        let room = self.panel_size(panel);
+        // EAN-13 の 100 % は、余白を含めて約 37 × 26 mm。
+        let size = [42.0f32.min(room[0] * 0.9), 32.0f32.min(room[1] * 0.9)];
+        let code_slot = InfoSlot { fields: codes, title: String::new(), frame: false, fill: None, head_fill: None, title_fill: None, ..slot };
+        let new = self.add_info_block(Some(panel), Some(code_slot), Some(size));
+        // 面の右下（端から 8 mm 以上あける）。
+        let at = |room: f32, size: f32| ((room - 8.0 - size / 2.0) / room).clamp(0.5, 1.0);
+        self.decals[new].decal.at = [at(room[0], size[0]), 1.0 - at(room[1], size[1])];
+        if !outer {
+            self.undo_batch = None;
+        }
+        self.refresh_info();
+        Some(new)
     }
 
     /// 表示データの値を変えたことを記録する（打っている間は 1 回ぶんにまとめる）。
@@ -778,23 +858,22 @@ mod tests {
 
     #[test]
     fn コマンドで表示データを入れ_表示枠を置く() {
-        use serde_json::json;
         let mut app = App::new(&super::super::Initial::default());
-        let added = app.run_command("person", "info.field.add", json!({ "preset": "appliance_eu" })).unwrap();
+        let added = app.run_command("person", "info.field.add", serde_json::json!({ "preset": "appliance_eu" })).unwrap();
         assert_eq!(added["added"].as_array().unwrap().len(), 7);
-        app.run_command("person", "info.set", json!({ "values": { "model": "HA-30", "ean": "490123456789" } })).unwrap();
-        assert!(app.run_command("person", "info.set", json!({ "values": { "nothing": "x" } })).is_err());
-        app.run_command("person", "info.set", json!({ "values": { "power": "10 W" }, "add": true })).unwrap();
-        let layer = app.run_command("person", "info_block.add", json!({ "fields": ["model", "power", "ean"], "size": [70, 50], "title": "Specifications" })).unwrap();
+        app.run_command("person", "info.set", serde_json::json!({ "values": { "model": "HA-30", "ean": "490123456789" } })).unwrap();
+        assert!(app.run_command("person", "info.set", serde_json::json!({ "values": { "nothing": "x" } })).is_err());
+        app.run_command("person", "info.set", serde_json::json!({ "values": { "power": "10 W" }, "add": true })).unwrap();
+        let layer = app.run_command("person", "info_block.add", serde_json::json!({ "fields": ["model", "power", "ean"], "size": [70, 50], "title": "Specifications" })).unwrap();
         assert_eq!(layer["kind"], "info_block");
-        assert_eq!(layer["info_block"]["fields"], json!(["model", "power", "ean"]));
+        assert_eq!(layer["info_block"]["fields"], serde_json::json!(["model", "power", "ean"]));
         assert_eq!(layer["overflow"], false);
         let id = layer["id"].as_u64().unwrap();
-        let small = app.run_command("person", "info_block.set", json!({ "id": id, "text_size": 4, "min_size": 3 })).unwrap();
+        let small = app.run_command("person", "info_block.set", serde_json::json!({ "id": id, "text_size": 4, "min_size": 3 })).unwrap();
         assert_eq!(small["info_block"]["text_size"], 4.0);
-        let info = app.run_command("person", "info.get", json!({})).unwrap();
+        let info = app.run_command("person", "info.get", serde_json::json!({})).unwrap();
         assert_eq!(info["fields"].as_array().unwrap().iter().find(|f| f["key"] == "ean").unwrap()["kind"], "ean13");
-        app.run_command("person", "info.field.remove", json!({ "key": "power" })).unwrap();
+        app.run_command("person", "info.field.remove", serde_json::json!({ "key": "power" })).unwrap();
         let Picture::Info(art) = &app.decals.last().unwrap().picture else { panic!() };
         assert_eq!(art.slot.fields, ["model", "ean"], "枠の中の指定からも外れる");
     }
@@ -853,5 +932,39 @@ mod tests {
             }
             std::fs::write("/tmp/info_marks.png", super::super::outputs::png_bytes(art.w as u32, art.h as u32, &flat).unwrap()).unwrap();
         }
+    }
+
+    #[test]
+    #[ignore = "付属の見本（ラベル）の元を /tmp に作る"]
+    fn ラベルの見本の元を作る() {
+        let mut app = App::new(&super::super::Initial::default());
+        app.run_command("person", "decal.add", serde_json::json!({ "shape": { "kind": "rect", "fill": "#14213d" }, "panel": "背面", "size": [400, 400] })).unwrap();
+        app.run_command("person", "decal.add", serde_json::json!({ "shape": { "kind": "rect", "fill": "#14213d" }, "panel": "正面", "size": [400, 400] })).unwrap();
+        app.run_command("person", "decal.add", serde_json::json!({ "text": { "text": "USB SPEAKER", "size": 9, "color": "#ffffff" }, "panel": "正面", "at": [0.5, 0.6], "size": [90, 14] })).unwrap();
+        app.run_command("person", "decal.add", serde_json::json!({ "text": { "text": "USP-01", "size": 5, "color": "#fca311" }, "panel": "正面", "at": [0.5, 0.48], "size": [40, 8] })).unwrap();
+        app.run_command("person", "info.field.add", serde_json::json!({ "preset": "appliance_jp" })).unwrap();
+        for (key, value) in [
+            ("product", "USB スピーカー"),
+            ("model", "USP-01/BK"),
+            ("rating", "DC 5 V 2 A（USB 給電）"),
+            ("origin", "中国"),
+            ("maker", "株式会社パケノバ"),
+            ("address", "〒100-0001 東京都千代田区千代田 1-1"),
+            ("contact", "support@example.com"),
+            ("jan", "490123456789"),
+        ] {
+            app.info.field_mut(key).unwrap().value = value.to_owned();
+        }
+        app.refresh_info();
+        let block = app.run_command(
+            "person",
+            "info_block.add",
+            serde_json::json!({ "panel": "背面", "at": [0.3, 0.5], "size": [96, 66], "title": "仕様", "color": "#1a1a1a", "fill": "#ffffff", "head_fill": "#e8edf3", "title_fill": "#fca311" }),
+        )
+        .unwrap();
+        app.run_command("person", "info_block.split_codes", serde_json::json!({ "id": block["id"] })).unwrap();
+        app.info_rule = pakenoba_core::info::SizeRule::Custom(6.0);
+        let project = app.project().unwrap();
+        project.write(std::io::BufWriter::new(std::fs::File::create("/tmp/label_sample.pknb").unwrap())).unwrap();
     }
 }

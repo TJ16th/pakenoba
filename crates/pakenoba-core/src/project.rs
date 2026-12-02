@@ -1117,6 +1117,13 @@ struct InfoSlotEntry {
     /// 表示マークの高さ（mm。8 なら書かない）。
     #[serde(default = "default_mark_size", skip_serializing_if = "is_default_mark_size")]
     mark_size: f64,
+    /// 枠全体の地、見出しの列、いちばん上の見出しの帯の塗り（#rrggbb。塗らないなら書かない）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fill: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    head_fill: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    title_fill: Option<String>,
 }
 
 fn default_mark_size() -> f64 {
@@ -2086,7 +2093,7 @@ fn picture_fields(source: &Source) -> PictureFields {
             PictureFields { shape: Some(FigureEntry { kind: kind.to_owned(), fill: spec.fill.map(hex), stroke: spec.stroke.map(hex), stroke_width: tidy(spec.stroke_width), radius: tidy(spec.radius) }), ..Default::default() }
         }
         Source::Info(slot) => PictureFields {
-            info: Some(InfoSlotEntry { fields: slot.fields.clone(), title: slot.title.clone(), font: slot.font.clone(), style: slot.style.clone(), size: tidy(slot.size), min_size: tidy(slot.min_size), color: hex(slot.color), no_frame: !slot.frame, mark_size: tidy(slot.mark_size) }),
+            info: Some(InfoSlotEntry { fields: slot.fields.clone(), title: slot.title.clone(), font: slot.font.clone(), style: slot.style.clone(), size: tidy(slot.size), min_size: tidy(slot.min_size), color: hex(slot.color), no_frame: !slot.frame, mark_size: tidy(slot.mark_size), fill: slot.fill.map(hex), head_fill: slot.head_fill.map(hex), title_fill: slot.title_fill.map(hex) }),
             ..Default::default()
         },
     }
@@ -2102,7 +2109,17 @@ fn read_info_slot(entry: &InfoSlotEntry, number: usize, problems: &mut Vec<Strin
     });
     let fields = entry.fields.iter().filter(|k| crate::info::valid_key(k)).cloned().collect();
     let mark_size = if entry.mark_size.is_finite() { (entry.mark_size as f32).clamp(*crate::info::MARK_SIZE.start(), *crate::info::MARK_SIZE.end()) } else { 8.0 };
-    InfoSlot { fields, title: entry.title.clone(), font: entry.font.clone(), style: entry.style.clone(), size, min_size: clamp(entry.min_size, 1.94).min(size), color, frame: !entry.no_frame, mark_size }
+    // 読めない塗りは、塗らない（知らせる）。
+    let mut paint = |value: &Option<String>| {
+        let text = value.as_deref()?;
+        let read = from_hex(text);
+        if read.is_none() {
+            problems.push(t!("A fill color of info block {number} cannot be read, so it is not filled"));
+        }
+        read
+    };
+    let (fill, head_fill, title_fill) = (paint(&entry.fill), paint(&entry.head_fill), paint(&entry.title_fill));
+    InfoSlot { fields, title: entry.title.clone(), font: entry.font.clone(), style: entry.style.clone(), size, min_size: clamp(entry.min_size, 1.94).min(size), color, frame: !entry.no_frame, mark_size, fill, head_fill, title_fill }
 }
 
 /// 柄の絵の出どころ（素材、付属の見本、文字、図形）を、ファイルの形から読む。読めなければ知らせて None。
@@ -2834,7 +2851,7 @@ mod tests {
             Adjustment::new(AdjustKind::GradientMap { from: [1, 2, 3], to: [250, 200, 100], reverse: true }),
         ], opacity: 50, blend: Blend::Multiply, ..Layer::default() } });
         decals.push(Placement { decal: Decal { panel: 1, at: [0.5, 0.5], size: [20.0, 10.0], angle: 0.0 }, back: false, source: Source::Shape(shape_spec), layer: Layer { depth: 2, ..Layer::default() } });
-        let slot = InfoSlot { fields: vec!["model".to_owned(), "jan".to_owned()], title: "仕様".to_owned(), font: "Noto Sans JP".to_owned(), style: "Bold".to_owned(), size: 2.2, min_size: 1.5, color: [20, 30, 40], frame: false, mark_size: 6.5 };
+        let slot = InfoSlot { fields: vec!["model".to_owned(), "jan".to_owned()], title: "仕様".to_owned(), font: "Noto Sans JP".to_owned(), style: "Bold".to_owned(), size: 2.2, min_size: 1.5, color: [20, 30, 40], frame: false, mark_size: 6.5, fill: Some([250, 248, 240]), head_fill: Some([30, 30, 30]), title_fill: None };
         decals.push(Placement { decal: Decal { panel: 1, at: [0.5, 0.3], size: [40.0, 25.0], angle: 0.0 }, back: false, source: Source::Info(slot), layer: Layer::default() });
         decals.push(Placement { decal: nowhere, back: false, source: Source::Group { open: true }, layer: Layer { depth: 1, blend: Blend::Screen, ..Layer::default() } });
         decals.push(Placement { decal: nowhere, back: false, source: Source::Adjustment, layer: Layer { depth: 1, clipped: true, adjust: vec![Adjustment::new(AdjustKind::Invert)], ..Layer::default() } });

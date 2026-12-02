@@ -340,6 +340,29 @@ pub struct InfoSlot {
     pub frame: bool,
     /// 表示マークの高さ（mm）。文字の大きさとは別に決める（マークには、決まりの最小の大きさがあるため。CE は 5 mm 以上）。
     pub mark_size: f32,
+    /// 枠全体の地の塗り（None は塗らない。紙が見える）。
+    pub fill: Option<[u8; 3]>,
+    /// 見出しの列（左の列のセル）の塗り。
+    pub head_fill: Option<[u8; 3]>,
+    /// いちばん上の見出しの帯の塗り。
+    pub title_fill: Option<[u8; 3]>,
+}
+
+/// 塗りの上に置く文字の色: 塗りが暗ければ白、そうでなければ `ink`。
+pub fn ink_on(fill: Option<[u8; 3]>, ink: [u8; 3]) -> [u8; 3] {
+    match fill {
+        Some([r, g, b]) if 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32 <= 110.0 => [255, 255, 255],
+        _ => ink,
+    }
+}
+
+/// バーコードと QR コードの色: 文字の色が暗く、赤みがなければ、その色。そうでなければ黒
+/// （読み取りの機械は赤い光で見るので、明るい色と赤い色のバーは読めない。GS1 の色の目安）。
+pub fn code_ink(color: [u8; 3]) -> [u8; 3] {
+    let [r, g, b] = color.map(f32::from);
+    let dark = 0.299 * r + 0.587 * g + 0.114 * b <= 110.0;
+    let reddish = r > g.max(b) * 1.3 + 20.0;
+    if dark && !reddish { color } else { [0, 0, 0] }
 }
 
 /// 表示マークの高さ（mm）の範囲。
@@ -348,7 +371,7 @@ pub const MARK_SIZE: RangeInclusive<f32> = 2.0..=60.0;
 impl Default for InfoSlot {
     fn default() -> Self {
         // 2.5 mm は約 7 ポイント。1.94 mm（5.5 ポイント）は、日本の食品表示の、小さい包装での下限。
-        InfoSlot { fields: Vec::new(), title: String::new(), font: String::new(), style: String::new(), size: 2.5, min_size: 1.94, color: [0, 0, 0], frame: true, mark_size: 8.0 }
+        InfoSlot { fields: Vec::new(), title: String::new(), font: String::new(), style: String::new(), size: 2.5, min_size: 1.94, color: [0, 0, 0], frame: true, mark_size: 8.0, fill: None, head_fill: None, title_fill: None }
     }
 }
 

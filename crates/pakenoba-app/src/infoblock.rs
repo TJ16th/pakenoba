@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use pakenoba_core::info::{Barcode, FieldKind, InfoField, InfoSlot, MODULE_MM, barcode, symbology_label};
+use pakenoba_core::info::{Barcode, FieldKind, InfoField, InfoSlot, MODULE_MM, barcode, code_ink, ink_on, symbology_label};
 use pakenoba_core::project::{TextAlign, TextSpec};
 use pakenoba_i18n::t;
 use vello_cpu::kurbo::{Affine, BezPath, Rect};
@@ -50,13 +50,17 @@ impl InfoArt {
 /// 置くもの（mm の座標、左上が原点、下が正）。
 enum Draw {
     /// 組んだ文字。左上を (x, y) に置く。
-    Text { outlines: Vec<BezPath>, area: Rect, x: f32, y: f32 },
+    Text { outlines: Vec<BezPath>, area: Rect, x: f32, y: f32, color: [u8; 3] },
+    /// 地の塗り（枠全体、見出しの列、見出しの帯）。ほかのものより先に塗る。
+    Area(Rect, [u8; 3]),
     /// 塗りつぶす四角（線とバー）。
     Fill(Rect),
     /// 白く塗る四角（バーコードの下地。紙に色があっても読めるように）。
     White(Rect),
-    /// 塗る形（mm。隣り合う四角を 1 つの形にして、つなぎ目に隙間が出ないように）。
+    /// 塗る形（mm。隣り合う四角を 1 つの形にして、つなぎ目に隙間が出ないように）。QR コードのモジュール。コードの色で塗る。
     Path(BezPath),
+    /// バーコードのバー。コードの色で塗る。
+    Bar(Rect),
     /// 絵（表示マーク）。RGBA（アルファは乗算なし）を、四角（mm）に収める。
     Image { w: usize, h: usize, rgba: Arc<Vec<u8>>, rect: Rect },
 }
@@ -99,8 +103,11 @@ fn plan(fonts: &mut Fonts, slot: &InfoSlot, rows: &[&InfoField], marks: &HashMap
 
     if !slot.title.trim().is_empty() {
         let (outlines, area, _, h) = lay(fonts, &spec(slot, slot.title.trim(), s * 1.15, inner, TextAlign::Center))?;
-        draws.push(Draw::Text { outlines, area, x: pad, y: y + pad });
+        draws.push(Draw::Text { outlines, area, x: pad, y: y + pad, color: ink_on(slot.title_fill.or(slot.fill), slot.color) });
         y += h + pad * 2.0;
+        if let Some(c) = slot.title_fill {
+            draws.push(Draw::Area(Rect::new(0.0, 0.0, size[0] as f64, y as f64), c));
+        }
         if slot.frame && !rows.is_empty() {
             hline(&mut draws, y);
         }
@@ -115,6 +122,9 @@ fn plan(fonts: &mut Fonts, slot: &InfoSlot, rows: &[&InfoField], marks: &HashMap
         }
     }
     let label_w = label_w.min(cap);
+    // バーコードと QR コードだけの枠（裏面の右下に分けて置くもの）は、見出しを出さない。
+    let codes_only = !rows.is_empty() && rows.iter().all(|r| matches!(r.kind, FieldKind::Barcode(_) | FieldKind::Qr));
+    let label_w = if codes_only { 0.0 } else { label_w };
     let has_labels = label_w > 0.0;
     let value_x = if has_labels { pad + label_w + gap } else { pad };
     let value_w = (inner - (value_x - pad)).max(s * 3.0);
@@ -126,9 +136,10 @@ fn plan(fonts: &mut Fonts, slot: &InfoSlot, rows: &[&InfoField], marks: &HashMap
         if has_labels && !row.label.trim().is_empty() {
             let wrap = if lay_width_needed(fonts, slot, row, s, label_w)? { label_w } else { 0.0 };
             let (outlines, area, _, h) = lay(fonts, &spec(slot, row.label.trim(), s, wrap, TextAlign::Left))?;
-            draws.push(Draw::Text { outlines, area, x: pad, y: top + pad });
+            draws.push(Draw::Text { outlines, area, x: pad, y: top + pad, color: ink_on(slot.head_fill.or(slot.fill), slot.color) });
             content = content.max(h);
         }
+        let value_ink = ink_on(slot.fill, slot.color);
         match row.kind {
             FieldKind::Barcode(symbology) if !row.value.trim().is_empty() => match barcode(symbology, &row.value) {
                 Ok(code) => {
@@ -138,7 +149,7 @@ fn plan(fonts: &mut Fonts, slot: &InfoSlot, rows: &[&InfoField], marks: &HashMap
                 Err(e) => {
                     notes.push(format!("{}: {e}", row.label.trim()));
                     let (outlines, area, _, h) = lay(fonts, &spec(slot, row.value.trim(), s, value_w, TextAlign::Left))?;
-                    draws.push(Draw::Text { outlines, area, x: value_x, y: top + pad });
+                    draws.push(Draw::Text { outlines, area, x: value_x, y: top + pad, color: value_ink });
                     content = content.max(h);
                 }
             },
@@ -155,7 +166,7 @@ fn plan(fonts: &mut Fonts, slot: &InfoSlot, rows: &[&InfoField], marks: &HashMap
             }
             _ if !row.value.trim().is_empty() => {
                 let (outlines, area, _, h) = lay(fonts, &spec(slot, row.value.trim_end(), s, value_w, TextAlign::Left))?;
-                draws.push(Draw::Text { outlines, area, x: value_x, y: top + pad });
+                draws.push(Draw::Text { outlines, area, x: value_x, y: top + pad, color: value_ink });
                 content = content.max(h);
             }
             _ => {}
@@ -164,6 +175,11 @@ fn plan(fonts: &mut Fonts, slot: &InfoSlot, rows: &[&InfoField], marks: &HashMap
             content = s;
         }
         y = top + content + pad * 2.0;
+        if let Some(c) = slot.head_fill
+            && has_labels
+        {
+            draws.push(Draw::Area(Rect::new(0.0, top as f64, (pad + label_w + gap / 2.0) as f64, y as f64), c));
+        }
         if slot.frame && i + 1 < rows.len() {
             hline(&mut draws, y);
         }
@@ -260,7 +276,7 @@ fn bars(draws: &mut Vec<Draw>, notes: &mut Vec<String>, fonts: &mut Fonts, slot:
         if on {
             let x0 = (left + i as f32 * module) as f64;
             let h = if guard { guard_h } else { bar_h };
-            draws.push(Draw::Fill(Rect::new(x0, y as f64, x0 + module as f64, (y + h) as f64)));
+            draws.push(Draw::Bar(Rect::new(x0, y as f64, x0 + module as f64, (y + h) as f64)));
         }
     }
     // 人が読む数字（バーの下）。決まりの並べ方: EAN-13 は 1 桁目を左の余白に、残りを左右の半分の下に 6 桁ずつ。
@@ -282,7 +298,7 @@ fn bars(draws: &mut Vec<Draw>, notes: &mut Vec<String>, fonts: &mut Fonts, slot:
         let (x0, x1) = (left + from * module, left + to * module);
         // 余白の 1 桁は、バーに寄せて右揃え（左の余白）か左揃え（右の余白）。
         let x = if to < 0.0 { x1 - w } else if from > n as f32 { x0 } else { (x0 + x1 - w) / 2.0 };
-        draws.push(Draw::Text { outlines, area, x, y: y + bar_h + module });
+        draws.push(Draw::Text { outlines, area, x, y: y + bar_h + module, color: code_ink(slot.color) });
         h = h.max(th);
     }
     Ok((bar_h + module + h).max(guard_h))
@@ -349,16 +365,30 @@ pub fn render(fonts: &mut Fonts, slot: &InfoSlot, rows: &[&InfoField], lookup: M
     let mut ctx = RenderContext::new(w as u16, h as u16);
     let k = ppm as f64;
     let mut draws = Vec::new();
+    // 枠線と地の塗りは、中身の高さまで（枠が中身より高くても、下に空いた箱を描かない）。
+    let mut used_h = size[1];
     if let Some(plan) = plan {
         notes.extend(plan.notes);
         draws = plan.draws;
+        used_h = plan.height.clamp(1.0, size[1]);
     }
     if slot.frame {
-        let (fw, fh) = (size[0] as f64, size[1] as f64);
+        let (fw, fh) = (size[0] as f64, used_h as f64);
         draws.push(Draw::Fill(Rect::new(0.0, 0.0, fw, LINE)));
         draws.push(Draw::Fill(Rect::new(0.0, fh - LINE, fw, fh)));
         draws.push(Draw::Fill(Rect::new(0.0, 0.0, LINE, fh)));
         draws.push(Draw::Fill(Rect::new(fw - LINE, 0.0, fw, fh)));
+    }
+    // 地の塗りを先に（枠全体、見出しの帯と列の順）。
+    if let Some(c) = slot.fill {
+        draws.insert(0, Draw::Area(Rect::new(0.0, 0.0, size[0] as f64, used_h as f64), c));
+    }
+    ctx.set_transform(Affine::scale(k));
+    for draw in &draws {
+        if let Draw::Area(rect, c) = draw {
+            ctx.set_paint(color::OpaqueColor::<color::Srgb>::from_rgb8(c[0], c[1], c[2]));
+            ctx.fill_rect(rect);
+        }
     }
     // 白地を先に塗る。
     ctx.set_paint(color::OpaqueColor::<color::Srgb>::from_rgb8(255, 255, 255));
@@ -368,19 +398,29 @@ pub fn render(fonts: &mut Fonts, slot: &InfoSlot, rows: &[&InfoField], lookup: M
             ctx.fill_rect(rect);
         }
     }
-    ctx.set_paint(color::OpaqueColor::<color::Srgb>::from_rgb8(slot.color[0], slot.color[1], slot.color[2]));
+    let ink = color::OpaqueColor::<color::Srgb>::from_rgb8(slot.color[0], slot.color[1], slot.color[2]);
+    let code = code_ink(slot.color);
+    let code = color::OpaqueColor::<color::Srgb>::from_rgb8(code[0], code[1], code[2]);
     for draw in &draws {
         match draw {
-            Draw::White(_) | Draw::Image { .. } => {}
+            Draw::White(_) | Draw::Image { .. } | Draw::Area(..) => {}
+            Draw::Bar(rect) => {
+                ctx.set_paint(code);
+                ctx.set_transform(Affine::scale(k));
+                ctx.fill_rect(rect);
+            }
             Draw::Path(path) => {
+                ctx.set_paint(code);
                 ctx.set_transform(Affine::scale(k));
                 ctx.fill_path(path);
             }
             Draw::Fill(rect) => {
+                ctx.set_paint(ink);
                 ctx.set_transform(Affine::scale(k));
                 ctx.fill_rect(rect);
             }
-            Draw::Text { outlines, area, x, y } => {
+            Draw::Text { outlines, area, x, y, color: c } => {
+                ctx.set_paint(color::OpaqueColor::<color::Srgb>::from_rgb8(c[0], c[1], c[2]));
                 ctx.set_transform(Affine::scale(k) * Affine::translate((*x as f64, *y as f64)) * Affine::scale(1.0 / PT_PER_MM) * Affine::translate((-area.x0, -area.y0)));
                 for outline in outlines {
                     ctx.fill_path(outline);

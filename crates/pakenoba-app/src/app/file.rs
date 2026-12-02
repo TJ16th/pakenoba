@@ -315,6 +315,8 @@ impl App {
                     Ok(picture) => {
                         if let Picture::Text(art) = &picture
                             && art.font_used != spec.font
+                            // 空は「はじめのフォント」（付属の見本など）。知らせない。
+                            && !spec.font.is_empty()
                         {
                             problems.push(t!("The font \"{}\" of artwork {} (text) is not on this PC, so it was drawn with {}", index + 1, spec.font, art.font_used));
                         }

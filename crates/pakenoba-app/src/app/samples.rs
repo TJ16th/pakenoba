@@ -1,4 +1,4 @@
-//! 付属の見本の案件（箔押し、エンボス、その組み合わせ）。ホーム画面から開く。
+//! 付属の見本の案件（箔押し、エンボス、その組み合わせ、ラベル）。ホーム画面から開く。
 //!
 //! 見本は、絵の素材を使わない案件（図形と付属の見本の柄だけ）なので、設定のテキストだけを同梱する。
 //! 開くと、名前のない新しい案件になる（見本そのものは変わらない）。
@@ -15,16 +15,18 @@ pub(super) const SAMPLES: &[(&str, &str)] = &[
     ("Embossing sampler (heights, deboss, raised foil)", include_str!("../../assets/samples/emboss.toml")),
     ("Kraft with white ink, hologram band and copper foil", include_str!("../../assets/samples/kraft.toml")),
     ("Black matte PP with spot UV and raised gold foil", include_str!("../../assets/samples/black.toml")),
+    ("Label sampler (info table with fills, barcode on its own)", include_str!("../../assets/samples/label.toml")),
 ];
 
 // 訳の表に載せる文（`SAMPLES` の名前）。
 #[allow(dead_code)]
-fn names() -> [&'static str; 4] {
+fn names() -> [&'static str; 5] {
     [
         t!("Foil sampler (7 foils on navy, matte PP)"),
         t!("Embossing sampler (heights, deboss, raised foil)"),
         t!("Kraft with white ink, hologram band and copper foil"),
         t!("Black matte PP with spot UV and raised gold foil"),
+        t!("Label sampler (info table with fills, barcode on its own)"),
     ]
 }
 
@@ -63,7 +65,10 @@ mod tests {
         for (name, text) in SAMPLES {
             let opened = Project::from_text(text).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert!(opened.problems.is_empty(), "{name}: {:?}", opened.problems);
-            assert!(!opened.project.finishes.is_empty(), "{name}");
+            // 加工の見本には、加工がある（ラベルの見本にはない）。
+            if !name.starts_with("Label") {
+                assert!(!opened.project.finishes.is_empty(), "{name}");
+            }
             for f in &opened.project.finishes {
                 assert!(opened.project.decals.iter().any(|d| d.layer.id == f.link), "{name}: 加工 {} のつなぐ柄がない", f.id);
             }
