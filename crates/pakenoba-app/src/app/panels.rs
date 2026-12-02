@@ -92,8 +92,12 @@ impl App {
                         self.go_to(workspace);
                     }
                 }
+                // 工程のタブと、保存・元に戻す・やり直すの間に、区切りの縦線。
+                ui.add_space(8.0);
+                let (line, _) = ui.allocate_exact_size(egui::vec2(1.0, 22.0), egui::Sense::hover());
+                ui.painter().vline(line.center().x, line.y_range(), egui::Stroke::new(1.0, super::theme::CONTROL_EDGE));
+                ui.add_space(8.0);
                 // 元に戻す、やり直す（「編集」のメニューと Ctrl+Z でも）。
-                ui.add_space(10.0);
                 self.undo_redo_buttons(ui);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;

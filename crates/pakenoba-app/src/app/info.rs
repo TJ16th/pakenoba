@@ -185,6 +185,32 @@ impl App {
         let earlier = self.snapshot();
         let mut slot = art.slot.clone();
         let mut changed = false;
+        // 枠の大きさ（表ぜんたいの幅と高さ）。値の列の幅は、枠の幅から見出しの列の幅を引いた残り。
+        let mut size = self.decals[index].decal.size;
+        let mut resized = false;
+        let fixed = locked || self.decals[index].layer.lock_position;
+        ui.add_enabled_ui(!fixed, |ui| {
+            egui::Grid::new("info-size").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+                ui.label(t!("Block size"));
+                ui.horizontal(|ui| {
+                    resized |= super::kit::number(ui, 70.0, &mut size[0], 5.0..=1000.0, " mm").on_hover_text(t!("Width of the whole table. The value column takes what the label column leaves")).changed();
+                    ui.label("×");
+                    resized |= super::kit::number(ui, 70.0, &mut size[1], 5.0..=1000.0, " mm").on_hover_text(t!("Height of the block. The text shrinks to fit, down to the smallest size")).changed();
+                });
+                ui.end_row();
+            });
+        });
+        if resized {
+            if !self.editing {
+                self.history.record(earlier.clone());
+            }
+            self.editing = true;
+            self.decals[index].decal.size = size;
+            self.refresh_info();
+        }
+        if art.label_width_used > 0.0 {
+            super::kit::caption(ui, &t!("Label column {:.1} mm, value column {:.1} mm", art.label_width_used, (art.size_mm[0] - art.label_width_used).max(0.0)));
+        }
         ui.add_enabled_ui(!locked, |ui| {
             egui::Grid::new("info-slot").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
                 ui.label(t!("Title"));
@@ -238,12 +264,19 @@ impl App {
                 });
                 ui.end_row();
                 // 塗り: 枠全体の地、見出しの列、いちばん上の見出しの帯。暗い塗りの上の文字は白になる。
+                // 名前は「何を塗るか」が分かる形に（チェックで出るのは塗りで、列や帯そのものではない）。
+                let has_title = !slot.title.trim().is_empty();
                 for (label, tip, which) in [
-                    (t!("Background"), t!("Fill the whole block. Text on a dark fill is drawn in white"), 0),
-                    (t!("Label column"), t!("Fill the cells of the label column (left)"), 1),
-                    (t!("Title band"), t!("Fill the band behind the title"), 2),
+                    (t!("Fill (whole block)"), t!("Fill the whole block. Text on a dark fill is drawn in white"), 0),
+                    (t!("Fill (label column)"), t!("Fill the cells of the label column (left). Text on a dark fill is drawn in white"), 1),
+                    (t!("Fill (behind the title)"), t!("Fill the band behind the title. Only shows when the block has a title"), 2),
                 ] {
                     ui.label(label);
+                    if which == 2 && !has_title {
+                        super::kit::caption(ui, t!("Set a title to use this"));
+                        ui.end_row();
+                        continue;
+                    }
                     let value = match which {
                         0 => &mut slot.fill,
                         1 => &mut slot.head_fill,
