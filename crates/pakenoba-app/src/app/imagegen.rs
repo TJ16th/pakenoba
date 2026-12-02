@@ -44,6 +44,16 @@ impl Default for Options {
     }
 }
 
+/// これまでに作った絵の一覧に出す数。
+const PAST_MAX: usize = 60;
+
+/// これまでに作った絵 1 枚（生成した候補か、並べ絵のフォルダに置いた絵）と、その並びの layout.json。
+pub(super) struct Past {
+    path: PathBuf,
+    layout: PathBuf,
+    texture: Option<egui::TextureHandle>,
+}
+
 /// 届いた候補 1 枚。
 pub(super) struct Candidate {
     pub path: PathBuf,
@@ -67,6 +77,8 @@ pub(super) struct ImageGen {
     pub(super) error: Option<String>,
     /// 最後に貼った候補。
     pub(super) applied: Option<usize>,
+    /// これまでに作った絵（窓を開いたときと、作り終えたときに探す）。
+    past: Option<Vec<Past>>,
     /// 試験で差し替える口。
     pub send: Option<Send>,
 }
@@ -148,13 +160,22 @@ fn http(key: &str, body: Vec<u8>, content_type: String) -> Result<Value, String>
     Ok(value)
 }
 
+/// いまの絵から描くときに、指示文の頭に足す文（英語。画像生成モデルは英語の指示がいちばん効く）。
+const KEEP_CURRENT: &str = "This image already has the package's current artwork on its faces. Start from it: keep its layout, colors, logos, text and main motifs where they are, and change or add only what is described below. Keep everything outside the faces plain white.";
+
 /// 頼んで、届いた候補を `dir` に保存する。
 fn generate(send: &SendFn, key: &str, dir: &Path, options: &Options, prompt: &str, size: [usize; 2]) -> Result<Vec<PathBuf>, String> {
     let read = |name: &str| std::fs::read(dir.join(name)).map_err(|e| t!("Could not read {}: {e}", dir.join(name).display()));
     let image = read(if options.blank { "guide.png" } else { "layout.png" })?;
     let mask = read("mask.png")?;
     let (n, size) = (options.count.clamp(1, MAX_COUNT).to_string(), format!("{}x{}", size[0], size[1]));
-    let fields = [("model", Part::Text(&options.model)), ("prompt", Part::Text(prompt)), ("n", Part::Text(&n)), ("size", Part::Text(&size)), ("quality", Part::Text(QUALITIES[options.quality.min(2)])), ("image", Part::Png(&image)), ("mask", Part::Png(&mask))];
+    // いまの絵から描くときは、マスクを送らない（マスクの透明な所＝面の中は、元の絵を見ずに描き直されてしまい、
+    // 白紙から描くのと変わらなくなる）。かわりに、指示文の頭で、元の絵を残して描き足すよう頼む。
+    let prompt = if options.blank { prompt.to_owned() } else { format!("{KEEP_CURRENT}\n\n{prompt}") };
+    let mut fields = vec![("model", Part::Text(&options.model)), ("prompt", Part::Text(&prompt)), ("n", Part::Text(&n)), ("size", Part::Text(&size)), ("quality", Part::Text(QUALITIES[options.quality.min(2)])), ("image", Part::Png(&image))];
+    if options.blank {
+        fields.push(("mask", Part::Png(&mask)));
+    }
     let (body, content_type) = multipart(&fields);
     let answer = send(key, body, content_type)?;
     let list = answer["data"].as_array().filter(|l| !l.is_empty()).ok_or_else(|| t!("The answer had no image").to_owned())?;
@@ -191,6 +212,11 @@ impl App {
     /// 候補を書く場所: 保存した案件なら、その隣の「案件名_ai」の中。まだなら、パケノバのデータのフォルダの中。
     fn imagegen_folder(&self) -> Option<PathBuf> {
         let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+        Some(self.imagegen_root()?.join(stamp))
+    }
+
+    /// 生成した絵を置く場所の、いちばん上のフォルダ（「案件名_ai」か、パケノバのデータのフォルダの ai）。
+    fn imagegen_root(&self) -> Option<PathBuf> {
         let base = match self.file.path.as_deref() {
             Some(path) => {
                 let stem = path.file_stem().map_or_else(|| "PAKENOBA".to_owned(), |s| s.to_string_lossy().into_owned());
@@ -198,7 +224,42 @@ impl App {
             }
             None => super::settings::data_dir()?.join("ai"),
         };
-        Some(base.join(stamp))
+        Some(base)
+    }
+
+    /// これまでに作った絵を探し直す（この案件の生成のフォルダと、最後に書き出した並べ絵のフォルダ）。
+    /// layout.json のあるフォルダの PNG のうち、書き出した下絵（layout、guide、mask）でないもの。新しい順。
+    fn find_past_images(&mut self) {
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        if let Some(root) = self.imagegen_root()
+            && let Ok(list) = std::fs::read_dir(&root)
+        {
+            dirs.extend(list.flatten().map(|e| e.path()).filter(|p| p.is_dir()));
+        }
+        if let Some((dir, _)) = &self.last_layout
+            && !dirs.contains(dir)
+        {
+            dirs.push(dir.clone());
+        }
+        let mut found: Vec<(std::time::SystemTime, PathBuf, PathBuf)> = Vec::new();
+        for dir in dirs {
+            let layout = dir.join("layout.json");
+            if !layout.is_file() {
+                continue;
+            }
+            let Ok(list) = std::fs::read_dir(&dir) else { continue };
+            for path in list.flatten().map(|e| e.path()) {
+                let name = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+                let picture = [".png", ".jpg", ".jpeg"].iter().any(|ext| name.ends_with(ext));
+                if !picture || ["layout.png", "guide.png", "mask.png"].contains(&name.as_str()) {
+                    continue;
+                }
+                let at = path.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+                found.push((at, path, layout.clone()));
+            }
+        }
+        found.sort_by_key(|f| std::cmp::Reverse(f.0));
+        self.imagegen.past = Some(found.into_iter().take(PAST_MAX).map(|(_, path, layout)| Past { path, layout, texture: None }).collect());
     }
 
     /// 生成を始める。
@@ -253,6 +314,8 @@ impl App {
                     Ok(files) => {
                         let count = files.len();
                         self.imagegen.candidates = files.into_iter().map(|path| Candidate { path, texture: None }).collect();
+                        // これまでの絵の一覧にも入れる（次に窓を描くときに探し直す）。
+                        self.imagegen.past = None;
                         self.say(t!("{count} image(s) arrived. Pick one to put on the faces."));
                     }
                     Err(e) => self.imagegen.error = Some(e),
@@ -280,6 +343,9 @@ impl App {
         }
         let mut open = true;
         let mut action = None;
+        if self.imagegen.past.is_none() {
+            self.find_past_images();
+        }
         egui::Window::new(t!("Generate artwork (GPT Image)")).open(&mut open).resizable(false).collapsible(false).default_width(460.0).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
             ui.label(t!("Sends the flat layout of the faces to OpenAI and has GPT Image paint the artwork. Only the faces are taken back, so the shape stays as it is. Usage is charged to the OpenAI account of the key."));
             ui.add_space(4.0);
@@ -369,6 +435,51 @@ impl App {
                     ui.small(egui::RichText::new(t!("Kept in {}", folder.display())).color(super::theme::FAINT));
                 }
             }
+            // これまでに作った絵（この案件で生成したものと、並べ絵のフォルダに置いた絵）。
+            let past = self.imagegen.past.as_ref().map_or(0, Vec::len);
+            ui.separator();
+            egui::CollapsingHeader::new(t!("Earlier images ({})", past)).id_salt("imagegen-past").show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.small(egui::RichText::new(t!("Images made for this project, and images saved beside a flat layout (layout.json), for example from ChatGPT. They only fit while the box shape and size are the same.")).color(super::theme::FAINT));
+                });
+                if ui.small_button(t!("Look again")).clicked() {
+                    action = Some(Action::FindPast);
+                }
+                let Some(list) = self.imagegen.past.as_mut() else { return };
+                // 小さな絵は、1 回の描画で 2 枚ずつ作る（開いたときに止まらないように）。
+                let mut budget = 2;
+                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for (i, item) in list.iter_mut().enumerate() {
+                            if item.texture.is_none() && budget > 0 {
+                                budget -= 1;
+                                item.texture = thumbnail(&item.path, 240).map(|img| ui.ctx().load_texture(format!("imagegen-past-{}", item.path.display()), img, egui::TextureOptions::LINEAR));
+                            }
+                            ui.vertical(|ui| {
+                                let name = item.path.parent().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                                let hover = item.path.display().to_string();
+                                match &item.texture {
+                                    Some(tex) => {
+                                        let size = tex.size_vec2();
+                                        let scale = 130.0 / size.x.max(size.y);
+                                        if ui.add(egui::Image::new(tex).fit_to_exact_size(size * scale).sense(egui::Sense::click())).on_hover_text(&hover).clicked() {
+                                            action = Some(Action::ApplyPast(i));
+                                        }
+                                    }
+                                    None => {
+                                        ui.add_sized([130.0, 87.0], egui::Spinner::new());
+                                        ui.ctx().request_repaint();
+                                    }
+                                }
+                                ui.small(egui::RichText::new(name).color(super::theme::FAINT));
+                                if ui.small_button(t!("Put on the faces")).on_hover_text(hover).clicked() {
+                                    action = Some(Action::ApplyPast(i));
+                                }
+                            });
+                        }
+                    });
+                });
+            });
         });
         if !open {
             self.imagegen.open = false;
@@ -377,6 +488,13 @@ impl App {
             Some(Action::Key) => self.ask_openai_key(),
             Some(Action::Generate) => self.start_imagegen(),
             Some(Action::Apply(i)) => self.apply_candidate(i),
+            Some(Action::FindPast) => self.find_past_images(),
+            Some(Action::ApplyPast(i)) => {
+                if let Some(item) = self.imagegen.past.as_ref().and_then(|l| l.get(i)) {
+                    let (path, layout) = (item.path.clone(), item.layout.clone());
+                    self.apply_ai_layout_later(&path, Some(&layout), super::aigen::LayoutThen::Say);
+                }
+            }
             None => {}
         }
     }
@@ -386,6 +504,8 @@ enum Action {
     Key,
     Generate,
     Apply(usize),
+    FindPast,
+    ApplyPast(usize),
 }
 
 #[cfg(test)]
@@ -400,6 +520,31 @@ mod tests {
         assert_eq!(unbase64("TWE=").unwrap(), b"Ma");
         assert_eq!(unbase64("TQ==\n").unwrap(), b"M");
         assert!(unbase64("T*E=").is_err());
+    }
+
+    #[test]
+    fn いまの絵からは_マスクを送らず_元の絵を残すよう頼む() {
+        let dir = std::env::temp_dir().join(format!("pakenoba-imagegen-current-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["layout.png", "guide.png", "mask.png"] {
+            std::fs::write(dir.join(name), name.as_bytes()).unwrap();
+        }
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let keep = seen.clone();
+        let send: Send = Box::new(move |_, body: Vec<u8>, _| {
+            *keep.lock().unwrap() = String::from_utf8_lossy(&body).into_owned();
+            Ok(serde_json::json!({ "data": [{ "b64_json": "UE5H" }] }))
+        });
+        let options = Options { blank: false, design: "tea".into(), ..Options::default() };
+        generate(&*send, "key", &dir, &options, "PROMPT", [1536, 1024]).unwrap();
+        let body = seen.lock().unwrap().clone();
+        assert!(body.contains("layout.png") && !body.contains("mask.png") && !body.contains("guide.png"), "いまの絵だけを送る");
+        assert!(body.contains("already has the package's current artwork") && body.contains("PROMPT"));
+        // 白紙からなら、下絵とマスク。
+        generate(&*send, "key", &dir, &Options { blank: true, ..options }, "PROMPT", [1536, 1024]).unwrap();
+        let body = seen.lock().unwrap().clone();
+        assert!(body.contains("guide.png") && body.contains("mask.png") && !body.contains("already has"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

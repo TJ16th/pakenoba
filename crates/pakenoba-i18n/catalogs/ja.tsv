@@ -2016,3 +2016,6 @@ blend	Color	カラー
 	Could not put the image on the faces	面へ貼れませんでした
 	Could not start the work	作業を始められませんでした
 	Putting the image on the faces…	面へ貼っています…
+	Earlier images ({})	これまでに作った絵（{}）
+	Images made for this project, and images saved beside a flat layout (layout.json), for example from ChatGPT. They only fit while the box shape and size are the same.	この案件で生成した絵と、並べ絵（layout.json）と同じフォルダに置いた絵（ChatGPT で作ったものなど）。箱の型と寸法が同じ間だけ貼れます。
+	Look again	探し直す
