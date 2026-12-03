@@ -277,10 +277,18 @@ impl App {
         let Some(session) = self.trace_session.take() else { return };
         (self.art_dirty, self.back_dirty) = (true, true);
         let Some(done) = session.done else { return };
+        let (paths, colors) = (done.paths, done.colors);
+        self.apply_traced(session.source, session.target, &session.stem, done);
+        self.say(t!("Traced ({} shapes, {} colors). The original image is kept, hidden, below it. Press Ctrl+Z to undo.", paths, colors));
+    }
+
+    /// トレースの結果を置く（元の画像のレイヤーは隠して残し、上にベクターのレイヤーを足す。`target` があれば、その絵を替える）。
+    /// 置いたベクターのレイヤーの番号を返す。
+    fn apply_traced(&mut self, source: usize, target: Option<usize>, stem: &str, done: Done) -> usize {
+        (self.art_dirty, self.back_dirty) = (true, true);
         self.ensure_ids();
-        let source = session.source;
         let size = self.decals[source].decal.size;
-        let name = t!("{} (vector).svg", session.stem);
+        let name = t!("{} (vector).svg", stem);
         if let Picture::Image { rgba, .. } = &done.result {
             crate::vector::remember_svg(rgba, done.svg.as_bytes());
         }
@@ -294,7 +302,7 @@ impl App {
         });
         let traced = TraceSource { layer: self.decals[source].layer.id, settings: done.settings.to_json() };
         self.trace = done.settings;
-        let index = match session.target {
+        let index = match target {
             Some(target) => {
                 self.decals[target].picture = picture;
                 self.decals[target].layer.traced = Some(traced);
@@ -312,7 +320,54 @@ impl App {
             }
         };
         self.select_only(Some(index));
-        self.say(t!("Traced ({} shapes, {} colors). The original image is kept, hidden, below it. Press Ctrl+Z to undo.", done.paths, done.colors));
+        index
+    }
+
+    /// MCP の `image.trace`: 画像のレイヤー（またはトレースで作ったベクターのレイヤー。やり直す）を、その場でトレースして置く。
+    /// `settings` は、プリセットの名前（`preset`）、背景を形にしない（`drop_background`）、細かい値（`tune`）。
+    pub(super) fn cmd_trace(&mut self, index: usize, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+        if self.trace_session.is_some() {
+            return Err(t!("Image Trace is open in the window. Apply or cancel it first.").to_owned());
+        }
+        let placed = &self.decals[index];
+        let (source, target, mut settings) = match (&placed.picture, &placed.layer.traced) {
+            (Picture::Image { vector: false, .. }, _) => (index, None, self.trace),
+            (_, Some(traced)) => {
+                let source = self.decals.iter().position(|d| d.layer.id == traced.layer && matches!(d.picture, Picture::Image { vector: false, .. })).ok_or_else(|| t!("The original image of this trace is no longer in the layers, so it cannot be traced again.").to_owned())?;
+                (source, Some(index), TraceSettings::from_json(&traced.settings).unwrap_or(self.trace))
+            }
+            _ => return Err(t!("Select image artwork (not vector) to trace.").to_owned()),
+        };
+        if let Some(name) = args.get("preset").and_then(serde_json::Value::as_str) {
+            let found = PRESETS.iter().position(|p| p.0.eq_ignore_ascii_case(name.trim())).ok_or_else(|| t!("There is no trace preset named {name}. Use one of: {}", PRESETS.iter().map(|p| p.0).collect::<Vec<_>>().join(", ")))?;
+            if found != settings.preset {
+                (settings.preset, settings.tune) = (found, None);
+            }
+        }
+        if let Some(drop) = args.get("drop_background").and_then(serde_json::Value::as_bool) {
+            settings.drop_background = drop;
+        }
+        if let Some(tune) = args.get("tune").filter(|v| !v.is_null()) {
+            let mut base = settings.tune.unwrap_or_else(|| preset_tune(settings.preset).0);
+            // 渡した値だけを変える。
+            let mut current = serde_json::to_value(base).map_err(|e| e.to_string())?;
+            if let (Some(into), Some(from)) = (current.as_object_mut(), tune.as_object()) {
+                for (k, v) in from {
+                    into.insert(k.clone(), v.clone());
+                }
+            }
+            base = serde_json::from_value(current).map_err(|e| t!("\"tune\" could not be read: {e}"))?;
+            settings.tune = Some(base);
+        }
+        let Picture::Image { w, h, rgba, .. } = &self.decals[source].picture else { unreachable!() };
+        let size = self.decals[source].decal.size;
+        let done = trace_now(*w, *h, rgba, size, settings)?;
+        let picture = self.decals[source].picture.clone();
+        let base = self.asset_of(&picture).map_or_else(|| self.layer_label(source), |i| self.assets[i].name.clone());
+        let stem = base.rsplit_once('.').map_or(base.as_str(), |(stem, _)| stem).to_owned();
+        let (paths, colors, settings_json) = (done.paths, done.colors, done.settings.to_json());
+        let made = self.apply_traced(source, target, &stem, done);
+        Ok(serde_json::json!({ "id": self.decals[made].layer.id, "source": self.decals[source].layer.id, "paths": paths, "colors": colors, "settings": serde_json::from_str::<serde_json::Value>(&settings_json).unwrap_or_default() }))
     }
 
     /// 閉じる（何も変えない）。
@@ -652,4 +707,29 @@ mod tests {
         assert_eq!(rgba.len(), w * h * 4);
         assert_eq!(shrink(100, 50, &vec![0u8; 100 * 50 * 4], TRACE_LONG).0, 100);
     }
+
+    #[test]
+    fn mcpからもトレースできる() {
+        let (mut app, index, _) = with_dot();
+        app.ensure_ids();
+        let id = app.decals[index].layer.id;
+        let before = app.decals.len();
+        let out = app.run_command("mcp:test", "image.trace", serde_json::json!({ "id": id, "preset": "3 Colors" })).unwrap();
+        assert_eq!(app.decals.len(), before + 1, "元の画像の上に、ベクターのレイヤーが 1 つ");
+        let made = app.index_of(out["id"].as_i64().unwrap()).unwrap();
+        assert!(matches!(app.decals[made].picture, Picture::Image { vector: true, .. }));
+        assert!(app.decals[index].layer.hidden, "元の画像は隠して残す");
+        assert!(out["paths"].as_u64().unwrap() >= 1);
+        assert_eq!(out["settings"]["preset"], "3 Colors");
+        // トレースで作ったレイヤーを渡すと、やり直す（レイヤーは増えない）。
+        app.run_command("mcp:test", "image.trace", serde_json::json!({ "id": out["id"], "preset": "Silhouettes" })).unwrap();
+        assert_eq!(app.decals.len(), before + 1);
+        // 知らないプリセットは断る。
+        assert!(app.run_command("mcp:test", "image.trace", serde_json::json!({ "id": id, "preset": "Nope" })).is_err());
+        // 元に戻せる。
+        app.undo();
+        app.undo();
+        assert_eq!(app.decals.len(), before);
+    }
 }
+

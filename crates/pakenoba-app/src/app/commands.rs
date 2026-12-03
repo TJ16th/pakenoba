@@ -54,6 +54,7 @@ pub(crate) const COMMANDS: &[CommandInfo] = &[
     CommandInfo { name: "layer.clip", summary: "Make a layer a clipping mask of the layer just below it (or release it).", args: schema!("id": r#"{"type":"integer"}"#, "clipped": r#"{"type":"boolean"}"#; required: ["id", "clipped"]), read_only: false },
     CommandInfo { name: "group.create", summary: "Put layers into a new group. Returns the id of the group.", args: schema!("ids": ids!(); required: ["ids"]), read_only: false },
     CommandInfo { name: "group.ungroup", summary: "Remove a group and keep its contents.", args: schema!("id": r#"{"type":"integer"}"#; required: ["id"]), read_only: false },
+    CommandInfo { name: "image.trace", summary: "Image Trace (vectorize) an image layer, like the Image Trace window: the original image layer is kept, hidden, and a vector layer (a new SVG asset) is added just above it; undoable. Give the id of a vector layer made by a trace to trace it again from its original image (its picture is replaced). preset: Auto Color, Flat Logo, 3 Colors, 6 Colors, 16 Colors, Black and White Logo, Line Art, Sketched Art, Silhouettes, Technical Drawing, Outline, Shades of Gray, Low Fidelity Photo, High Fidelity Photo or Default (black and white). drop_background (default true): leave out the background color that touches the edges. tune: fine settings to change from the preset (the same keys as the trace settings stored on a traced layer). Returns the new layer id, the number of shapes and colors, and the settings used.", args: schema!("id": r#"{"type":"integer"}"#, "preset": r#"{"type":"string"}"#, "drop_background": r#"{"type":"boolean"}"#, "tune": r#"{"type":"object"}"#; required: ["id"]), read_only: false },
     CommandInfo { name: "layer.copy", summary: "Copy layers (a group comes with its contents) as they look in the current variant, with their image assets, linked finishes and the fields their info blocks use. The copy stays across tabs.", args: schema!("ids": r#"{"type":"array","items":{"type":"integer"}}"#; required: ["ids"]), read_only: true },
     CommandInfo { name: "layer.paste", summary: "Paste the copied layers into the current package (another open package too, after switching tabs). Each goes on the panel with the same name at the same place in it, or in the middle of the largest face; artwork larger than the panel is scaled down. Missing assets, finishes and info fields come along. Returns the new ids.", args: schema!(; required: []), read_only: false },
     CommandInfo { name: "decal.delete", summary: "Delete layers (a group is deleted with its contents). Locked layers are kept.", args: schema!("ids": ids!(); required: ["ids"]), read_only: false },
@@ -468,6 +469,11 @@ impl App {
                 self.cmd_copy_layers(&list)
             }
             "layer.paste" => self.cmd_paste_layers(),
+            "image.trace" => {
+                let index = self.layer_arg(args)?;
+                self.unlocked(index)?;
+                self.cmd_trace(index, args)
+            }
             "decal.delete" => {
                 let list = self.layers_arg(args)?;
                 self.select_only(list.first().copied());

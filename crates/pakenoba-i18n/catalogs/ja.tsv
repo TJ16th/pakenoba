@@ -2026,3 +2026,6 @@ blend	Color	カラー
 	Save a picture of the box to hand to another AI, and put what it makes back on the faces.	ほかの AI に渡す箱の絵を保存し、作ってもらった絵を面へ貼り戻します。
 	Save the box as seen, for generative AI…	見た目の画像を生成AI用に保存…
 	With other generative AI	ほかの生成AIで
+	"tune" could not be read: {e}	"tune" を読めませんでした: {e}
+	Image Trace is open in the window. Apply or cancel it first.	画面で画像トレースの欄が開いています。先に確定するか、取り消してください。
+	There is no trace preset named {name}. Use one of: {}	「{name}」というトレースのプリセットはありません。次のどれかを使ってください: {}

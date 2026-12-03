@@ -15,6 +15,7 @@ pub(super) fn command_label(name: &str) -> String {
         "decal.delete" => t!("Deleted layers"),
         "layer.copy" => t!("Copied layers"),
         "layer.paste" => t!("Pasted layers"),
+        "image.trace" => t!("Image Trace"),
         "decal.transform" => t!("Moved, resized or rotated"),
         "layer.select" => t!("Selected layers"),
         "layer.rename" => t!("Renamed a layer"),
