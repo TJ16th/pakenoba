@@ -550,6 +550,8 @@ struct App {
     assets: Vec<assets::Asset>,
     /// 素材の欄を開いているか。
     assets_open: bool,
+    /// デザインの工程の「生成AI」パネルが開いているか。
+    genai_open: bool,
     /// 素材の欄の位置。真なら「道具、素材、箱」の並び、偽なら「素材、道具、箱」の並び。
     /// デザインの工程のパネルの並び（組み替えと、名前を付けて保存した並び）。
     dock: dock::DockState,
@@ -596,6 +598,8 @@ struct App {
     hover_now: Option<usize>,
     /// つかんでいる柄の番号と、柄の座標でのつかんだ位置。
     grab: Option<(usize, P2)>,
+    /// つかんだときの柄の中心（展開図の上）と、そのパネル、裏か（Shift で縦横にだけ動かすため）。
+    grab_start: Option<(P2, usize, bool)>,
     /// 柄や素材をドラッグしていて、パネルの中央や端に吸い付いた先の補助線（この画面で見つけたもの）と、
     /// 画面に出しているもの（ひとつ前の画面で見つけたもの。立体と展開図の両方に出すため）。
     snap_guides: Vec<(usize, P2, P2)>,
@@ -834,6 +838,7 @@ impl App {
             output_kind: if initial.peek.is_some() { peek::PEEK_OUTPUT } else { 0 },
             assets: assets::bundled(),
             assets_open: initial.assets.is_some(),
+            genai_open: false,
             // パネルの並びは、設定と同じフォルダに覚える（自動のテストでは覚えない）。
             dock: dock::DockState::load(if cfg!(test) || initial.quiet { None } else { initial.settings.as_ref().and_then(|f| f.parent().map(std::path::Path::to_path_buf)).or_else(settings::data_dir) }),
             carry: None,
@@ -859,6 +864,7 @@ impl App {
             hover_decal: None,
             hover_now: None,
             grab: None,
+            grab_start: None,
             snap_guides: Vec::new(),
             snap_shown: Vec::new(),
             transforming: None,
@@ -1917,9 +1923,6 @@ impl App {
         self.settle_history();
         profile::lap("history", t);
         self.poll_imagegen(ui.ctx());
-        if !self.home && !self.library.open {
-            self.imagegen_window(ui.ctx());
-        }
         if self.home {
             self.home_screen(ui);
             self.settle_hover(ui.ctx());

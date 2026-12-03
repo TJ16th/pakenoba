@@ -32,6 +32,8 @@ pub(super) enum PanelId {
     History,
     Assets,
     Agent,
+    /// 生成AI（GPT Image で生成、これまでに作った絵、ほかの生成AIとのやりとり）。
+    GenAi,
     /// ラベルの工程: ラベルの内容（項目と値）。
     LabelContent,
     /// ラベルの工程: ラベル枠の一覧と、選んだ枠の設定。
@@ -75,7 +77,7 @@ impl Step {
 }
 
 impl PanelId {
-    pub const ALL: [PanelId; 6] = [PanelId::Canvas, PanelId::Properties, PanelId::Layers, PanelId::History, PanelId::Assets, PanelId::Agent];
+    pub const ALL: [PanelId; 7] = [PanelId::Canvas, PanelId::Properties, PanelId::Layers, PanelId::History, PanelId::Assets, PanelId::Agent, PanelId::GenAi];
     pub const LABEL: [PanelId; 5] = [PanelId::Canvas, PanelId::LabelContent, PanelId::LabelBlocks, PanelId::LabelCheck, PanelId::History];
 
     pub fn label(self) -> &'static str {
@@ -86,6 +88,7 @@ impl PanelId {
             PanelId::History => t!("Undo history"),
             PanelId::Assets => t!("Assets"),
             PanelId::Agent => t!("Agent"),
+            PanelId::GenAi => t!("Generative AI"),
             PanelId::LabelContent => t!("Product information"),
             PanelId::LabelBlocks => t!("Info blocks"),
             PanelId::LabelCheck => t!("Label check"),
@@ -102,14 +105,14 @@ fn permissions(panel: &PanelId) -> Permissions {
 }
 
 /// 既定の並び（いままでの画面と同じ）: 左に素材、真ん中に立体と展開図、右にプロパティとレイヤー（作業の履歴は
-/// レイヤーと同じ組）、右端にエージェント。素材とエージェントは、はじめは閉じておく（`DockState::new`）。
+/// レイヤーと同じ組）、右端にエージェントと生成AI。素材とエージェントと生成AIは、はじめは閉じておく。
 pub(super) fn default_layout() -> Layout<PanelId> {
     let group = |panels: &[PanelId]| Group::new(panels.to_vec(), 0);
     let left = Node::Dock { side: Side::Start, columns: vec![Column::new(vec![group(&[PanelId::Assets])], 236.0)] };
     let right = Node::Dock {
         side: Side::End,
         // 窓の端から内側への順。
-        columns: vec![Column::new(vec![group(&[PanelId::Agent])], 340.0), Column::new(vec![group(&[PanelId::Properties]), group(&[PanelId::Layers, PanelId::History])], 314.0)],
+        columns: vec![Column::new(vec![group(&[PanelId::Agent, PanelId::GenAi])], 340.0), Column::new(vec![group(&[PanelId::Properties]), group(&[PanelId::Layers, PanelId::History])], 314.0)],
     };
     let canvas = Node::Tabs { panels: vec![PanelId::Canvas], active: 0 };
     let middle = Node::Split { axis: SplitAxis::Horizontal, size: SplitSize::FixedSecond(314.0 + 340.0), first: Box::new(canvas), second: Box::new(right) };
@@ -160,15 +163,18 @@ pub(super) struct DockState {
     file: Option<PathBuf>,
     /// 名前を付けて保存する窓（打っている名前）。
     pub naming: Option<String>,
-    /// 前のフレームで、素材とエージェントが開いていたか（ほかの場所でのボタンとメニューとの同期のため）。
-    synced: Option<(bool, bool)>,
+    /// 前のフレームで、素材とエージェントと生成AIが開いていたか（ほかの場所でのボタンとメニューとの同期のため）。
+    synced: Option<(bool, bool, bool)>,
 }
 
 impl DockState {
     /// 起動したときに読む。読めなければ既定の並び。
     pub fn load(folder: Option<PathBuf>) -> DockState {
         let file = folder.map(|dir| dir.join("layouts.json"));
-        let stored = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|text| serde_json::from_str::<Stored>(&text).ok());
+        let text = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok());
+        // 生成AIのパネルがなかった版の並びなら、足すときに隠しておく（いつもの並びに急に出てこないように）。
+        let new_genai = text.as_ref().is_some_and(|t| !t.contains("\"gen_ai\""));
+        let stored = text.and_then(|text| serde_json::from_str::<Stored>(&text).ok());
         let (mut workspace, label, saved) = match stored {
             Some(s) if s.current.validate().is_ok() => (s.current, s.label.filter(|l| l.validate().is_ok()), s.saved.into_iter().filter(|x| x.workspace.validate().is_ok()).collect()),
             _ => (Workspace::new(default_layout()), None, Vec::new()),
@@ -177,7 +183,11 @@ impl DockState {
         // 知らないパネルは隠し、足りないパネルは既定の場所に戻す（版が変わってパネルが増減しても読めるように）。
         fit(&mut workspace, Step::Design);
         fit(&mut parked, Step::Label);
-        DockState { workspace, parked, step: Step::Design, saved, file, naming: None, synced: None }
+        let mut state = DockState { workspace, parked, step: Step::Design, saved, file, naming: None, synced: None };
+        if new_genai || state.file.as_ref().is_none_or(|f| !f.exists()) {
+            state.set_shown(PanelId::GenAi, false);
+        }
+        state
     }
 
     /// 工程を移る（並びを入れ替える）。
@@ -243,6 +253,9 @@ impl Content<'_> {
             PanelId::Agent => {
                 egui::Frame::new().inner_margin(egui::Margin::same(6)).show(ui, |ui| self.app.agent_body(ui));
             }
+            PanelId::GenAi => {
+                egui::Frame::new().inner_margin(egui::Margin::same(6)).show(ui, |ui| self.app.genai_body(ui));
+            }
             PanelId::LabelContent => self.app.label_content_body(ui),
             PanelId::LabelBlocks => self.app.label_blocks_body(ui),
             PanelId::LabelCheck => self.app.label_check_body(ui),
@@ -261,6 +274,7 @@ impl DockContent<PanelId> for Content<'_> {
             PanelId::History => "p.history",
             PanelId::Assets => "p.assets",
             PanelId::Agent => "p.agent",
+            PanelId::GenAi => "p.genai",
             PanelId::LabelContent => "p.label_content",
             PanelId::LabelBlocks => "p.label_blocks",
             PanelId::LabelCheck => "p.label_check",
@@ -279,7 +293,7 @@ impl DockContent<PanelId> for Content<'_> {
     fn limits(&self, panel: &PanelId) -> PanelLimits {
         let min = match panel {
             PanelId::Canvas => egui::vec2(240.0, 200.0),
-            PanelId::Agent => egui::vec2(260.0, 200.0),
+            PanelId::Agent | PanelId::GenAi => egui::vec2(260.0, 200.0),
             PanelId::Properties | PanelId::Assets => egui::vec2(200.0, 80.0),
             PanelId::Layers | PanelId::History => egui::vec2(220.0, 140.0),
             PanelId::LabelContent => egui::vec2(280.0, 200.0),
@@ -302,6 +316,7 @@ impl DockContent<PanelId> for Content<'_> {
     fn floating_size(&self, panel: &PanelId) -> Option<egui::Vec2> {
         Some(match panel {
             PanelId::Agent => egui::vec2(360.0, 520.0),
+            PanelId::GenAi => egui::vec2(380.0, 600.0),
             PanelId::Assets => egui::vec2(260.0, 520.0),
             PanelId::LabelContent => egui::vec2(360.0, 560.0),
             _ => egui::vec2(314.0, 420.0),
@@ -325,10 +340,11 @@ impl App {
         let step = if self.workspace == super::Workspace::Info { Step::Label } else { Step::Design };
         self.dock.switch(step);
         // ほかの場所（道具の帯の素材のボタン、メニュー、上の帯のエージェント）で開け閉めしたら、並びにも映す。
-        let now = (self.assets_open, self.agent.open);
+        let now = (self.assets_open, self.agent.open, self.genai_open);
         if step == Step::Design && self.dock.synced != Some(now) {
             self.dock.set_shown(PanelId::Assets, now.0);
             self.dock.set_shown(PanelId::Agent, now.1);
+            self.dock.set_shown(PanelId::GenAi, now.2);
         }
         let style = DockStyle::from_ui(ui);
         let layout = self.dock.workspace.layout.clone();
@@ -348,7 +364,8 @@ impl App {
         if step == Step::Design {
             self.assets_open = self.dock.shown(PanelId::Assets);
             self.agent.open = self.dock.shown(PanelId::Agent);
-            self.dock.synced = Some((self.assets_open, self.agent.open));
+            self.genai_open = self.dock.shown(PanelId::GenAi);
+            self.dock.synced = Some((self.assets_open, self.agent.open, self.genai_open));
         }
         self.layout_name_window(ui.ctx());
     }
@@ -363,9 +380,10 @@ impl App {
                     match panel {
                         PanelId::Assets => self.assets_open = shown,
                         PanelId::Agent => self.agent.open = shown,
+                        PanelId::GenAi => self.genai_open = shown,
                         _ => {}
                     }
-                    self.dock.synced = Some((self.assets_open, self.agent.open));
+                    self.dock.synced = Some((self.assets_open, self.agent.open, self.genai_open));
                     self.save_dock();
                 }
             }
@@ -430,6 +448,7 @@ impl App {
         if saved.step == Step::Design {
             self.assets_open = self.dock.shown(PanelId::Assets);
             self.agent.open = self.dock.shown(PanelId::Agent);
+            self.genai_open = self.dock.shown(PanelId::GenAi);
         }
         self.save_dock();
         self.say(t!("Switched to the panel layout {}.", saved.name));
@@ -441,7 +460,8 @@ impl App {
         if self.dock.step == Step::Design {
             self.dock.set_shown(PanelId::Assets, false);
             self.dock.set_shown(PanelId::Agent, false);
-            (self.assets_open, self.agent.open) = (false, false);
+            self.dock.set_shown(PanelId::GenAi, false);
+            (self.assets_open, self.agent.open, self.genai_open) = (false, false, false);
         }
         self.dock.synced = None;
         self.save_dock();

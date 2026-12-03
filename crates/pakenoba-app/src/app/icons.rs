@@ -184,6 +184,17 @@ pub(super) fn draw_info(painter: &egui::Painter, c: Pos2, stroke: Stroke) {
 }
 
 /// 吹き出し（エージェント）。
+/// 生成AI: 大小 2 つの、4 つの角のきらめき。
+pub(super) fn draw_spark(painter: &egui::Painter, c: Pos2, stroke: Stroke) {
+    let star = |x: f32, y: f32, r: f32| {
+        let k = r * 0.28;
+        let p = |dx: f32, dy: f32| c + vec2(x + dx, y + dy);
+        Shape::closed_line(vec![p(0.0, -r), p(k, -k), p(r, 0.0), p(k, k), p(0.0, r), p(-k, k), p(-r, 0.0), p(-k, -k)], stroke)
+    };
+    painter.add(star(-1.5, 1.0, 6.0));
+    painter.add(star(4.5, -4.5, 2.8));
+}
+
 pub(super) fn draw_chat(painter: &egui::Painter, c: Pos2, stroke: Stroke) {
     let p = |x: f32, y: f32| c + vec2(x, y);
     painter.add(Shape::closed_line(vec![p(-7.0, -5.5), p(7.0, -5.5), p(7.0, 3.5), p(-1.0, 3.5), p(-4.5, 6.5), p(-4.0, 3.5), p(-7.0, 3.5)], stroke));
@@ -541,6 +552,7 @@ pub(super) fn draw_panel(painter: &egui::Painter, c: Pos2, panel: super::dock::P
         }
         PanelId::Assets => draw_image(painter, c, stroke),
         PanelId::Agent => draw_chat(painter, c, stroke),
+        PanelId::GenAi => draw_spark(painter, c, stroke),
         // ラベルの内容: 見出しと値の行が並んだ紙。
         PanelId::LabelContent => {
             painter.rect_stroke(Rect::from_min_max(p(-6.0, -7.0), p(6.0, 7.0)), 1.5, stroke, StrokeKind::Middle);

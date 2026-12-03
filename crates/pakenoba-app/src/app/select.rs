@@ -100,6 +100,20 @@ impl App {
         }
     }
 
+    /// つかんで動かしている柄を、つかんだ場所から縦か横（動いた量の多いほう）にだけ動いたことにする。
+    /// 縦横は、つかんだ面の向き（組み立てたときの上）で見る。展開図で横倒しや逆さの面でも、面の上で見た縦横になる。
+    pub(super) fn constrain_drag(&mut self, index: usize) {
+        let Some((start, panel, back)) = self.grab_start else { return };
+        let now = self.decals[index].center(&self.template);
+        let d = [now[0] - start[0], now[1] - start[1]];
+        let (s, c) = self.surface.up(panel, back).sin_cos();
+        // 面の向きへ回す（面の上で見た、横と縦）。
+        let (u, v) = (d[0] * c + d[1] * s, -d[0] * s + d[1] * c);
+        let (u, v) = if u.abs() >= v.abs() { (u, 0.0) } else { (0.0, v) };
+        let to = [start[0] + u * c - v * s, start[1] + u * s + v * c];
+        self.shift_decal(index, [to[0] - now[0], to[1] - now[1]]);
+    }
+
     /// 柄を、展開図の上で `delta`（mm）だけずらす。行き先のパネルが変われば、そのパネルに置き直す（絵は回らない）。
     fn shift_decal(&mut self, index: usize, delta: P2) {
         let template = &self.template;
@@ -112,6 +126,16 @@ impl App {
         }
     }
 
+    /// 柄の、面の向き `up`（`Surface::up`）で見た外接する四角（左下と右上。展開図の座標を -up だけ回した座標）。
+    fn bounds_facing(&self, index: usize, up: f32) -> (P2, P2) {
+        let decal = &self.decals[index];
+        let c = rotate(decal.center(&self.template), -up);
+        let a = decal.angle - up;
+        let (cos, sin) = (a.cos().abs(), a.sin().abs());
+        let half = [decal.size[0] * 0.5 * cos + decal.size[1] * 0.5 * sin, decal.size[0] * 0.5 * sin + decal.size[1] * 0.5 * cos];
+        ([c[0] - half[0], c[1] - half[1]], [c[0] + half[0], c[1] + half[1]])
+    }
+
     /// 柄の、展開図の上での外接する四角（左下と右上）。
     pub(super) fn sheet_bounds(&self, index: usize) -> (P2, P2) {
         let decal = &self.decals[index];
@@ -122,19 +146,22 @@ impl App {
     }
 
     /// 選んでいる柄をそろえる。2 つ以上なら、選んだもの全体の四角に。1 つなら、置いているパネルに（面の中央に置く、など）。
-    /// 裏の柄だけを選んでいるときは、「裏」の表示（左右が逆）で見た左右にする。
+    /// 左右と上下は、主に選んでいる柄の面の向き（組み立てたときの上）で見る（展開図で逆さや横倒しの面でも、
+    /// 「右」は面の上で見た右）。裏の柄だけを選んでいるときは、「裏」の表示（左右が逆）で見た左右にする。
     pub(super) fn align(&mut self, how: Align) {
         let chosen: Vec<usize> = self.selection().into_iter().filter(|&i| !self.decals[i].layer.fixed() && crate::paint::is_artwork(&self.decals[i].picture)).collect();
         if chosen.is_empty() {
             return;
         }
+        let main = self.selected.filter(|i| chosen.contains(i)).unwrap_or(chosen[0]);
+        let up = self.surface.up(self.decals[main].decal.panel, self.decals[main].back);
         let (lo, hi) = if chosen.len() == 1 {
             let outline = &self.template.panels[self.decals[chosen[0]].panel].outline;
-            let lo = outline.iter().fold([f32::INFINITY; 2], |m, p| [m[0].min(p[0]), m[1].min(p[1])]);
-            let hi = outline.iter().fold([f32::NEG_INFINITY; 2], |m, p| [m[0].max(p[0]), m[1].max(p[1])]);
+            let lo = outline.iter().fold([f32::INFINITY; 2], |m, &p| { let p = rotate(p, -up); [m[0].min(p[0]), m[1].min(p[1])] });
+            let hi = outline.iter().fold([f32::NEG_INFINITY; 2], |m, &p| { let p = rotate(p, -up); [m[0].max(p[0]), m[1].max(p[1])] });
             (lo, hi)
         } else {
-            chosen.iter().map(|&i| self.sheet_bounds(i)).fold(([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]), |(lo, hi), (a, b)| ([lo[0].min(a[0]), lo[1].min(a[1])], [hi[0].max(b[0]), hi[1].max(b[1])]))
+            chosen.iter().map(|&i| self.bounds_facing(i, up)).fold(([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]), |(lo, hi), (a, b)| ([lo[0].min(a[0]), lo[1].min(a[1])], [hi[0].max(b[0]), hi[1].max(b[1])]))
         };
         let mirrored = chosen.iter().all(|&i| self.decals[i].back);
         let how = match (how, mirrored) {
@@ -144,7 +171,7 @@ impl App {
         };
         self.checkpoint();
         for index in chosen {
-            let (a, b) = self.sheet_bounds(index);
+            let (a, b) = self.bounds_facing(index, up);
             let delta = match how {
                 Align::Left => [lo[0] - a[0], 0.0],
                 Align::Right => [hi[0] - b[0], 0.0],
@@ -153,7 +180,8 @@ impl App {
                 Align::Bottom => [0.0, lo[1] - a[1]],
                 Align::CenterY => [0.0, (lo[1] + hi[1] - a[1] - b[1]) * 0.5],
             };
-            self.shift_decal(index, delta);
+            // 面の向きで見た量を、展開図の上の量に戻す。
+            self.shift_decal(index, rotate(delta, up));
         }
         (self.art_dirty, self.back_dirty) = (true, true);
     }
@@ -232,6 +260,12 @@ impl App {
             ctx.request_repaint();
         }
     }
+}
+
+/// 点（またはずれ）を、原点のまわりに `angle` だけ回す（反時計回り）。
+fn rotate(p: P2, angle: f32) -> P2 {
+    let (s, c) = angle.sin_cos();
+    [p[0] * c - p[1] * s, p[0] * s + p[1] * c]
 }
 
 #[cfg(test)]
@@ -317,4 +351,42 @@ mod tests {
         app.align(Align::CenterY);
         assert!((app.decals[0].at[0] - 0.5).abs() < 1e-3 && (app.decals[0].at[1] - 0.5).abs() < 1e-3, "{:?}", app.decals[0].at);
     }
+
+    #[test]
+    fn 逆さの面でも_右揃えは面の上で見た右() {
+        let mut app = App::new(&Initial::default());
+        app.new_now();
+        // 差し込み箱の上のフタは、展開図では逆さ。
+        let lid = app.template.panels.iter().position(|p| p.name == "上のフタ").unwrap();
+        let up = app.surface.up(lid, false);
+        assert!(up.abs() > 3.0);
+        app.add_decal(Picture::Logo, [10.0, 10.0]);
+        let i = app.decals.len() - 1;
+        app.decals[i].decal.panel = lid;
+        app.decals[i].decal.at = [0.5, 0.5];
+        app.decals[i].decal.angle = up;
+        app.select_only(Some(i));
+        let before = app.decals[i].center(&app.template);
+        app.align(Align::Right);
+        let after = app.decals[i].center(&app.template);
+        // 面の上で見た右（展開図では左）へ動く。
+        let moved = rotate([after[0] - before[0], after[1] - before[1]], -up);
+        assert!(moved[0] > 1.0 && moved[1].abs() < 0.01, "{moved:?}");
+    }
+
+    #[test]
+    fn shiftでは_縦か横にだけ動く() {
+        let mut app = three();
+        let template = app.template.clone();
+        let start = app.decals[1].center(&template);
+        app.grab_start = Some((start, app.decals[1].decal.panel, false));
+        // 右へ 8 mm、上へ 3 mm 動かしたところ。
+        app.shift_decal(1, [8.0, 3.0]);
+        app.constrain_drag(1);
+        let now = app.decals[1].center(&template);
+        let up = app.surface.up(app.decals[1].decal.panel, false);
+        let d = rotate([now[0] - start[0], now[1] - start[1]], -up);
+        assert!((d[0].abs() < 0.01) != (d[1].abs() < 0.01), "どちらか一方だけ動く: {d:?}");
+    }
 }
+

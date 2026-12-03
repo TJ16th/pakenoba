@@ -523,6 +523,7 @@ impl App {
             // 押した場所に柄があれば、柄をつかむ。なければ、箱を回す。
             let pressed = press.and_then(under);
             self.grab = pressed.and_then(decal_at);
+            self.grab_start = self.grab.map(|(index, _)| (self.decals[index].center(template), self.decals[index].decal.panel, self.decals[index].back));
             if let Some((index, _)) = self.grab {
                 // 動かす前の場所へ戻せるように、覚えておく。
                 self.history.record(self.snapshot());
@@ -557,6 +558,10 @@ impl App {
                         self.surface.drag_on_solid(template, decal, back, panel, at, grab);
                         let ppm = px_per_mm(&mvp, rect, &frame_of(&decal.decal));
                         decal.decal = snap(&mut self.snap_guides, template, decal.decal, area, ppm, ui);
+                        // Shift を押している間は、縦か横にだけ動かす（面の向きで見た縦横）。
+                        if ui.input(|i| i.modifiers.shift) {
+                            self.constrain_drag(index);
+                        }
                         self.move_along(index, before);
                         self.art_dirty = true;
                     }
@@ -810,6 +815,7 @@ impl App {
         if response.drag_started() && self.transforming.is_none() && !brushing {
             let pressed = press.and_then(under);
             self.grab = pressed.and_then(decal_at);
+            self.grab_start = self.grab.map(|(index, _)| (self.decals[index].center(template), self.decals[index].decal.panel, self.decals[index].back));
             if let Some((index, _)) = self.grab {
                 // 動かす前の場所へ戻せるように、覚えておく。
                 self.history.record(self.snapshot());
@@ -839,6 +845,10 @@ impl App {
                         let before = decal.center(template);
                         self.surface.drag(template, decal, panel, at, grab);
                         decal.decal = snap(&mut self.snap_guides, template, decal.decal, area, scale, ui);
+                        // Shift を押している間は、縦か横にだけ動かす（面の向きで見た縦横）。
+                        if ui.input(|i| i.modifiers.shift) {
+                            self.constrain_drag(index);
+                        }
                         self.move_along(index, before);
                         self.art_dirty = true;
                     }

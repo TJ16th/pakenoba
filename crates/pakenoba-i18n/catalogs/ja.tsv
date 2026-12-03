@@ -1783,8 +1783,6 @@ blend	Color	カラー
 	Describe the design first.	先にデザインの説明を書いてください。
 	English works best, but any language is fine. Keep text on the box short; small text is better put in with the info blocks.	英語がいちばん効きますが、日本語でもかまいません。箱の上の文字は短くしてください。小さな文字はラベル枠で入れる方が確実です。
 	Generate	生成する
-	Generate artwork (GPT Image)	絵を生成（GPT Image）
-	Generate artwork with GPT Image…	GPT Image で絵を生成…
 	Generating… {} s (usually under a minute or two)	生成しています… {} 秒（ふつうは 1〜2 分以内）
 	High	高
 	Kept in {}	保存先: {}
@@ -1793,7 +1791,6 @@ blend	Color	カラー
 	No OpenAI API key yet.	OpenAI の API キーがまだありません。
 	On the faces	面に貼りました
 	OpenAI API key: saved	OpenAI の API キー: 保存済み
-	PAKENOBA sends the flat layout to OpenAI, shows the images that come back, and puts the one you pick on the faces. Needs an OpenAI API key	パケノバが平らな並べ絵を OpenAI に送り、返ってきた絵を並べ、選んだものを面に貼ります。OpenAI の API キーが要ります
 	Pick an image to put on the faces. You can try another one; each is undone with Ctrl+Z.	面に貼る絵を選んでください。別の絵も試せます。どれも Ctrl+Z で元に戻せます。
 	Put image {} on {faces} face(s). Press Ctrl+Z to undo.	{} 枚目の絵を {faces} 面に貼りました。Ctrl+Z で元に戻せます。
 	Put on the faces	面に貼る
@@ -2019,3 +2016,13 @@ blend	Color	カラー
 	Earlier images ({})	これまでに作った絵（{}）
 	Images made for this project, and images saved beside a flat layout (layout.json), for example from ChatGPT. They only fit while the box shape and size are the same.	この案件で生成した絵と、並べ絵（layout.json）と同じフォルダに置いた絵（ChatGPT で作ったものなど）。箱の型と寸法が同じ間だけ貼れます。
 	Look again	探し直す
+	An image made from the box as seen (same angle). The faces seen in it are taken back	見た目の画像から作った絵（同じ向き）。そこに見えている面を取り戻します
+	Generate with GPT Image	GPT Image で生成
+	Generating artwork, flat layouts and putting images back on the faces are in the Generative AI panel of Design.	絵の生成、並べ絵、生成した絵を面へ貼るのは、デザインの「生成AI」パネルにあります。
+	Generative AI	生成AI
+	Have AI paint the artwork, put earlier images back, and trade pictures with other AI	AI に絵を描かせる、前に作った絵を貼り直す、ほかの AI と絵をやりとりする
+	Open the Generative AI panel	生成AI のパネルを開く
+	Opens Output: turn the box to the angle you want, then save the shaded picture, line art, depth and the other guide images	出力を開きます。箱を好きな向きに回してから、陰影の絵、線画、奥行きなどの下絵を保存します
+	Save a picture of the box to hand to another AI, and put what it makes back on the faces.	ほかの AI に渡す箱の絵を保存し、作ってもらった絵を面へ貼り戻します。
+	Save the box as seen, for generative AI…	見た目の画像を生成AI用に保存…
+	With other generative AI	ほかの生成AIで

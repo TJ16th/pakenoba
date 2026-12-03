@@ -1021,21 +1021,12 @@ impl App {
                 if primary(ui, t!("Save the images for generative AI…")).clicked() {
                     self.export_view();
                 }
-                ui.add_space(4.0);
-                if ui.add(egui::Button::new(t!("Put a generated image on the faces…")).min_size(egui::vec2(0.0, 26.0))).clicked() {
-                    self.import_view_image();
-                }
                 ui.add_space(8.0);
-                if ui.add(egui::Button::new(t!("Generate artwork with GPT Image…")).min_size(egui::vec2(0.0, 26.0))).on_hover_text(t!("PAKENOBA sends the flat layout to OpenAI, shows the images that come back, and puts the one you pick on the faces. Needs an OpenAI API key")).clicked() {
-                    self.imagegen.open = true;
-                }
-                ui.add_space(4.0);
-                if ui.add(egui::Button::new(t!("Save a flat layout (GPT Image, Nano Banana)…")).min_size(egui::vec2(0.0, 26.0))).on_hover_text(t!("The outside faces side by side, upright as assembled. Image-editing models keep this layout well, so the result goes back onto the faces reliably")).clicked() {
-                    self.export_layout_ui();
-                }
-                ui.add_space(4.0);
-                if ui.add(egui::Button::new(t!("Put a generated flat layout on the faces…")).min_size(egui::vec2(0.0, 26.0))).clicked() {
-                    self.import_layout_ui();
+                // 生成と、生成した絵を面へ貼るのは、デザインの工程の「生成AI」パネルで。
+                ui.small(egui::RichText::new(t!("Generating artwork, flat layouts and putting images back on the faces are in the Generative AI panel of Design.")).color(super::theme::FAINT));
+                if ui.add(egui::Button::new(t!("Open the Generative AI panel")).min_size(egui::vec2(0.0, 26.0))).clicked() {
+                    self.workspace = super::Workspace::Design;
+                    self.genai_open = true;
                 }
             }
             MODEL_OUTPUT => {

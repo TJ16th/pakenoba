@@ -68,7 +68,6 @@ struct Job {
 /// 窓の状態（タブをまたいで 1 つ）。
 #[derive(Default)]
 pub(super) struct ImageGen {
-    pub open: bool,
     pub options: Options,
     job: Option<Job>,
     /// いまの候補の入ったフォルダ（layout.json もここ）。
@@ -336,23 +335,19 @@ impl App {
         self.apply_ai_layout_later(&path, Some(&folder.join("layout.json")), super::aigen::LayoutThen::Candidate(index));
     }
 
-    /// 画像の生成の窓。
-    pub(super) fn imagegen_window(&mut self, ctx: &egui::Context) {
-        if !self.imagegen.open {
-            return;
-        }
-        let mut open = true;
+    /// デザインの工程の「生成AI」パネルの中身: GPT Image で生成、これまでに作った絵、ほかの生成AIとのやりとり。
+    pub(super) fn genai_body(&mut self, ui: &mut egui::Ui) {
         let mut action = None;
         if self.imagegen.past.is_none() {
             self.find_past_images();
         }
-        // 画面の高さに収める（これまでの絵を並べると、窓が画面の下へはみ出していた）。中身は縦にスクロールする。
-        let room = ctx.content_rect().height() - 40.0;
-        egui::Window::new(t!("Generate artwork (GPT Image)")).open(&mut open).resizable([false, true]).collapsible(false).default_width(460.0).max_height(room).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("genai-panel").auto_shrink([false, false]).show(ui, |ui| {
+            // 中身を欄の幅で折り返す（横に広がって、右が切れないように）。
+            ui.set_max_width(ui.available_width());
+            egui::CollapsingHeader::new(egui::RichText::new(t!("Generate with GPT Image")).strong()).id_salt("genai-gpt").default_open(true).show(ui, |ui| {
                 ui.label(t!("Sends the flat layout of the faces to OpenAI and has GPT Image paint the artwork. Only the faces are taken back, so the shape stays as it is. Usage is charged to the OpenAI account of the key."));
                 ui.add_space(4.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if super::agent::openai_key().is_some() {
                         ui.label(egui::RichText::new(t!("OpenAI API key: saved")).color(super::theme::MUTED));
                         if ui.small_button(t!("Change…")).clicked() {
@@ -367,7 +362,7 @@ impl App {
                 });
                 ui.add_space(6.0);
                 ui.label(egui::RichText::new(t!("Design")).color(super::theme::MUTED));
-                ui.add(egui::TextEdit::multiline(&mut self.imagegen.options.design).desired_rows(3).desired_width(f32::INFINITY).hint_text(t!("e.g. Kraft paper look, a hand-drawn green tea leaf on the front, the brand name MIDORI in a simple serif")));
+                ui.add(egui::TextEdit::multiline(&mut self.imagegen.options.design).desired_rows(3).desired_width(ui.available_width()).hint_text(t!("e.g. Kraft paper look, a hand-drawn green tea leaf on the front, the brand name MIDORI in a simple serif")));
                 ui.small(egui::RichText::new(t!("English works best, but any language is fine. Keep text on the box short; small text is better put in with the info blocks.")).color(super::theme::FAINT));
                 ui.add_space(4.0);
                 egui::Grid::new("imagegen-options").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
@@ -421,7 +416,7 @@ impl App {
                             ui.vertical(|ui| {
                                 if let Some(tex) = &candidate.texture {
                                     let size = tex.size_vec2();
-                                    let scale = 200.0 / size.x.max(size.y);
+                                    let scale = ((ui.available_width() - 8.0).clamp(120.0, 260.0)) / size.x.max(size.y);
                                     let response = ui.add(egui::Image::new(tex).fit_to_exact_size(size * scale).sense(egui::Sense::click())).on_hover_text(candidate.path.display().to_string());
                                     if response.clicked() {
                                         action = Some(Action::Apply(i));
@@ -438,11 +433,12 @@ impl App {
                         ui.small(egui::RichText::new(t!("Kept in {}", folder.display())).color(super::theme::FAINT));
                     }
                 }
-                // これまでに作った絵（この案件で生成したものと、並べ絵のフォルダに置いた絵）。
-                let past = self.imagegen.past.as_ref().map_or(0, Vec::len);
-                ui.separator();
-                egui::CollapsingHeader::new(t!("Earlier images ({})", past)).id_salt("imagegen-past").show(ui, |ui| {
-                    ui.horizontal(|ui| {
+            });
+            // これまでに作った絵（この案件で生成したものと、並べ絵のフォルダに置いた絵）。
+            let past = self.imagegen.past.as_ref().map_or(0, Vec::len);
+            ui.separator();
+            egui::CollapsingHeader::new(egui::RichText::new(t!("Earlier images ({})", past)).strong()).id_salt("imagegen-past").default_open(true).show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.small(egui::RichText::new(t!("Images made for this project, and images saved beside a flat layout (layout.json), for example from ChatGPT. They only fit while the box shape and size are the same.")).color(super::theme::FAINT));
                     });
                     if ui.small_button(t!("Look again")).clicked() {
@@ -482,17 +478,40 @@ impl App {
                             }
                         });
                     });
-                });
+            });
+            // ほかの生成AI（ChatGPT、Nano Banana など）とのやりとり。
+            ui.separator();
+            egui::CollapsingHeader::new(egui::RichText::new(t!("With other generative AI")).strong()).id_salt("genai-other").default_open(true).show(ui, |ui| {
+                ui.small(egui::RichText::new(t!("Save a picture of the box to hand to another AI, and put what it makes back on the faces.")).color(super::theme::FAINT));
+                ui.add_space(4.0);
+                let wide = |ui: &mut egui::Ui, text: &str| ui.add_sized([ui.available_width(), 26.0], egui::Button::new(text));
+                if wide(ui, t!("Save a flat layout (GPT Image, Nano Banana)…")).on_hover_text(t!("The outside faces side by side, upright as assembled. Image-editing models keep this layout well, so the result goes back onto the faces reliably")).clicked() {
+                    action = Some(Action::ExportLayout);
+                }
+                if wide(ui, t!("Put a generated flat layout on the faces…")).clicked() {
+                    action = Some(Action::ImportLayout);
+                }
+                ui.add_space(4.0);
+                if wide(ui, t!("Save the box as seen, for generative AI…")).on_hover_text(t!("Opens Output: turn the box to the angle you want, then save the shaded picture, line art, depth and the other guide images")).clicked() {
+                    action = Some(Action::ExportView);
+                }
+                if wide(ui, t!("Put a generated image on the faces…")).on_hover_text(t!("An image made from the box as seen (same angle). The faces seen in it are taken back")).clicked() {
+                    action = Some(Action::ImportView);
+                }
             });
         });
-        if !open {
-            self.imagegen.open = false;
-        }
         match action {
             Some(Action::Key) => self.ask_openai_key(),
             Some(Action::Generate) => self.start_imagegen(),
             Some(Action::Apply(i)) => self.apply_candidate(i),
             Some(Action::FindPast) => self.find_past_images(),
+            Some(Action::ExportLayout) => self.export_layout_ui(),
+            Some(Action::ImportLayout) => self.import_layout_ui(),
+            Some(Action::ExportView) => {
+                self.workspace = super::Workspace::Output;
+                self.output_kind = super::outputs::VIEW_OUTPUT;
+            }
+            Some(Action::ImportView) => self.import_view_image(),
             Some(Action::ApplyPast(i)) => {
                 if let Some(item) = self.imagegen.past.as_ref().and_then(|l| l.get(i)) {
                     let (path, layout) = (item.path.clone(), item.layout.clone());
@@ -510,6 +529,10 @@ enum Action {
     Apply(usize),
     FindPast,
     ApplyPast(usize),
+    ExportLayout,
+    ImportLayout,
+    ExportView,
+    ImportView,
 }
 
 #[cfg(test)]

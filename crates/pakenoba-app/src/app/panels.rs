@@ -102,6 +102,16 @@ impl App {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     ui.spacing_mut().item_spacing.x = 14.0;
+                    // 生成AI（デザインの工程のパネル）。
+                    let genai = self.genai_open && self.workspace == Workspace::Design;
+                    if step_tab_sized(ui, t!("Generative AI"), icons::draw_spark, genai, 13.0).on_hover_text(t!("Have AI paint the artwork, put earlier images back, and trade pictures with other AI")).clicked() {
+                        if genai {
+                            self.genai_open = false;
+                        } else {
+                            self.workspace = Workspace::Design;
+                            self.genai_open = true;
+                        }
+                    }
                     if step_tab_sized(ui, t!("Agent"), icons::draw_chat, self.agent.open, 13.0).on_hover_text(t!("Ask an AI to make changes (Anthropic or OpenAI)")).clicked() {
                         self.agent.open = !self.agent.open;
                     }
