@@ -699,15 +699,22 @@ pub struct BoxRenderer {
     object_binds: std::collections::HashMap<u64, wgpu::BindGroup>,
     object_sampler: wgpu::Sampler,
     object_blank: wgpu::TextureView,
+    /// 別のバリエーションの箱の絵（バリエーションの印ごとに、絵の印と、そのときの絵の組）。
+    variant_binds: std::collections::HashMap<u32, (u64, wgpu::BindGroup)>,
 }
 
-/// 書き出す絵に、箱と場面のあとで描く物の部分 1 つ（物の絵を貼った三角形）。
+/// 書き出す絵に、箱と場面のあとで描く三角形の組 1 つ。
 pub struct Extra<'a> {
-    /// 絵の印（同じ印の絵は、GPU に一度だけ送る）。
-    pub key: u64,
-    /// 絵の幅と高さと、RGBA（sRGB。アルファは乗算なし）。
-    pub image: (u32, u32, &'a [u8]),
+    pub art: ExtraArt<'a>,
     pub vertices: &'a [Vertex],
+}
+
+/// 足して描く三角形に貼る絵。
+pub enum ExtraArt<'a> {
+    /// 物の絵。`key` は絵の印（同じ印の絵は、GPU に一度だけ送る）。絵は幅、高さ、RGBA（sRGB。アルファは乗算なし）。
+    Image { key: u64, image: (u32, u32, &'a [u8]) },
+    /// `keep_variant_art` で覚えた、別のバリエーションの箱の絵。
+    Variant(u32),
 }
 
 /// 何回かに分けて GPU へ送っている絵。
@@ -893,6 +900,7 @@ impl BoxRenderer {
         });
         let object_blank = Self::upload_plain(rs, 1, 1, &[0, 0, 0, 255]);
         BoxRenderer {
+            variant_binds: std::collections::HashMap::new(),
             object_binds: std::collections::HashMap::new(),
             object_sampler,
             object_blank,
@@ -1044,6 +1052,16 @@ impl BoxRenderer {
         })
     }
 
+    /// いまの箱の絵（表、裏、加工の版）を、バリエーション `variant` の絵として覚える（`key` はその絵の印）。
+    pub fn keep_variant_art(&mut self, variant: u32, key: u64) {
+        self.variant_binds.insert(variant, (key, self.art_bind.clone()));
+    }
+
+    /// バリエーション `variant` の絵を、印 `key` で覚えているか。
+    pub fn has_variant_art(&self, variant: u32, key: u64) -> bool {
+        self.variant_binds.get(&variant).is_some_and(|(k, _)| *k == key)
+    }
+
     /// 箱に貼る画像を差し替える。`back` が真なら、紙の裏（箱の内側の面）の画像。
     pub fn set_art(&mut self, rs: &egui_wgpu::RenderState, back: bool, w: usize, h: usize, rgba: &[u8]) {
         let max = rs.device.limits().max_texture_dimension_2d as usize;
@@ -1187,25 +1205,34 @@ impl BoxRenderer {
         let row = (size[0] * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let readback = device.create_buffer(&wgpu::BufferDescriptor { label: Some("capture readback"), size: (row * size[1]) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
         // 物の絵を用意する（はじめての絵だけ送る。使わなくなった絵は、多くなったら捨てる）。
+        let image_key = |e: &Extra| match e.art {
+            ExtraArt::Image { key, .. } => Some(key),
+            ExtraArt::Variant(_) => None,
+        };
         if self.object_binds.len() > 64 {
-            self.object_binds.retain(|key, _| extras.iter().any(|e| e.key == *key));
+            self.object_binds.retain(|key, _| extras.iter().any(|e| image_key(e) == Some(*key)));
         }
         for extra in extras {
-            if !self.object_binds.contains_key(&extra.key) {
-                let (w, h, rgba) = extra.image;
+            if let ExtraArt::Image { key, image: (w, h, rgba) } = extra.art
+                && !self.object_binds.contains_key(&key)
+            {
                 let view = Self::upload(rs, w.max(1), h.max(1), rgba);
                 let blank = &self.object_blank;
                 let bind = Self::art_bind_group(rs, &self.art_layout, &self.object_sampler, &[&view, blank, blank, blank, blank, blank]);
-                self.object_binds.insert(extra.key, bind);
+                self.object_binds.insert(key, bind);
             }
         }
-        let extra_bufs: Vec<(wgpu::Buffer, u32, u64)> = extras
+        let extra_bufs: Vec<(wgpu::Buffer, u32, &wgpu::BindGroup)> = extras
             .iter()
             .filter(|e| !e.vertices.is_empty())
-            .map(|e| {
+            .filter_map(|e| {
+                let bind = match e.art {
+                    ExtraArt::Image { key, .. } => self.object_binds.get(&key)?,
+                    ExtraArt::Variant(id) => &self.variant_binds.get(&id)?.1,
+                };
                 let buf = vertex_buffer(device, e.vertices.len());
                 rs.queue.write_buffer(&buf, 0, bytemuck::cast_slice(e.vertices));
-                (buf, e.vertices.len() as u32, e.key)
+                Some((buf, e.vertices.len() as u32, bind))
             })
             .collect();
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("capture") });
@@ -1235,9 +1262,8 @@ impl BoxRenderer {
             pass.set_bind_group(2, &self.env_bind, &[]);
             pass.set_vertex_buffer(0, self.vertex_buf.slice(..std::mem::size_of_val(vertices) as u64));
             pass.draw(0..vertices.len() as u32, 0..1);
-            for (buf, count, key) in &extra_bufs {
-                let Some(bind) = self.object_binds.get(key) else { continue };
-                pass.set_bind_group(1, bind, &[]);
+            for (buf, count, bind) in &extra_bufs {
+                pass.set_bind_group(1, *bind, &[]);
                 pass.set_vertex_buffer(0, buf.slice(..));
                 pass.draw(0..*count, 0..1);
             }

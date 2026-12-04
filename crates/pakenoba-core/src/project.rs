@@ -1059,6 +1059,13 @@ struct SceneEntry {
     across: u32,
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     deep: u32,
+    /// 上の段に並べる数（横と奥）と、そのバリエーションの印。
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    upper_across: u32,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    upper_deep: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    upper_variant: Option<u32>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     top: String,
     /// 奥の壁（`none` なら壁なし）。
@@ -1084,6 +1091,9 @@ struct SceneObjectEntry {
     size: f64,
     #[serde(default, skip_serializing_if = "is_false")]
     hidden: bool,
+    /// 棚の上の段に置くか。
+    #[serde(default, skip_serializing_if = "is_false")]
+    upper: bool,
 }
 
 impl SceneEntry {
@@ -1092,7 +1102,7 @@ impl SceneEntry {
         if scene.is_empty() {
             return None;
         }
-        let mut entry = SceneEntry { backdrop: scene.backdrop.key().to_owned(), board: String::new(), back: String::new(), rail: String::new(), upper: None, across: 0, deep: 0, top: String::new(), wall: String::new(), objects: Vec::new() };
+        let mut entry = SceneEntry { backdrop: scene.backdrop.key().to_owned(), board: String::new(), back: String::new(), rail: String::new(), upper: None, across: 0, deep: 0, upper_across: 0, upper_deep: 0, upper_variant: None, top: String::new(), wall: String::new(), objects: Vec::new() };
         match scene.backdrop {
             Backdrop::None => {}
             Backdrop::Shelf(s) => {
@@ -1101,6 +1111,9 @@ impl SceneEntry {
                 entry.rail = s.rail.map_or("none", |m| m.key()).to_owned();
                 entry.upper = Some(s.upper);
                 (entry.across, entry.deep) = (s.across as u32, s.deep as u32);
+                if s.upper_across > 0 {
+                    (entry.upper_across, entry.upper_deep, entry.upper_variant) = (s.upper_across as u32, s.upper_deep as u32, s.upper_variant);
+                }
             }
             Backdrop::Table(t) => {
                 entry.top = t.top.key().to_owned();
@@ -1110,7 +1123,7 @@ impl SceneEntry {
         entry.objects = scene
             .objects
             .iter()
-            .map(|o| SceneObjectEntry { name: o.file.name.clone(), file: o.file.file(), imported: o.file.imported.clone(), at: o.at.map(tidy), turn: tidy(o.turn), tilt: tidy(o.tilt), size: tidy(o.size), hidden: o.hidden })
+            .map(|o| SceneObjectEntry { name: o.file.name.clone(), file: o.file.file(), imported: o.file.imported.clone(), at: o.at.map(tidy), turn: tidy(o.turn), tilt: tidy(o.tilt), size: tidy(o.size), hidden: o.hidden, upper: o.upper })
             .collect();
         Some(entry)
     }
@@ -1134,6 +1147,9 @@ impl SceneEntry {
                     upper: self.upper.unwrap_or(d.upper),
                     across: if self.across == 0 { d.across } else { (self.across as usize).clamp(1, 9) },
                     deep: if self.deep == 0 { d.deep } else { (self.deep as usize).clamp(1, 4) },
+                    upper_across: (self.upper_across as usize).min(9),
+                    upper_deep: (self.upper_deep as usize).clamp(1, 4),
+                    upper_variant: self.upper_variant,
                 })
             }
             "table" => {
@@ -1154,7 +1170,7 @@ impl SceneEntry {
                     let size = (entry.size as f32).clamp(*crate::scene::OBJECT_SIZE.start(), *crate::scene::OBJECT_SIZE.end());
                     let at = entry.at.map(|v| if v.is_finite() { (v as f32).clamp(-100_000.0, 100_000.0) } else { 0.0 });
                     let angle = |v: f64| if v.is_finite() { (v as f32).rem_euclid(360.0) } else { 0.0 };
-                    objects.push(crate::scene::Object { file, at, turn: angle(entry.turn), tilt: angle(entry.tilt), size, hidden: entry.hidden });
+                    objects.push(crate::scene::Object { file, at, turn: angle(entry.turn), tilt: angle(entry.tilt), size, hidden: entry.hidden, upper: entry.upper });
                 }
                 Err(why) => problems.push(t!("The 3D object \"{}\" could not be read, so it was removed from the scene ({why})", entry.name)),
             }
@@ -2883,8 +2899,8 @@ mod tests {
         use crate::scene::*;
         let file = Asset::new("カメラ.glb", fake_file(9, 300), [0.0, 0.0], "2026-12-04T10:00:00Z");
         Scene {
-            backdrop: Backdrop::Shelf(Shelf { board: Material::Walnut, back: Material::Concrete, rail: None, upper: false, across: 5, deep: 1 }),
-            objects: vec![Object { file, at: [0.0, 0.0, 80.0], turn: 15.0, tilt: 270.0, size: 120.0, hidden: false }],
+            backdrop: Backdrop::Shelf(Shelf { board: Material::Walnut, back: Material::Concrete, rail: None, upper: false, across: 5, deep: 1, upper_across: 2, upper_deep: 1, upper_variant: Some(2) }),
+            objects: vec![Object { file, at: [0.0, 0.0, 80.0], turn: 15.0, tilt: 270.0, size: 120.0, hidden: false, upper: true }],
         }
     }
 

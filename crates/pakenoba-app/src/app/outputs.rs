@@ -271,6 +271,41 @@ impl App {
         (self.art_dirty, self.back_dirty) = (true, true);
     }
 
+    /// 場面の棚の上の段に、別のバリエーションを並べるなら、その絵を作って GPU に覚えさせる（絵が変わったときだけ）。
+    /// 柄の並びを一時そのバリエーションに替えて絵を作り、元に戻す（いまの絵も作り直す）。
+    pub(super) fn prepare_scene_art(&mut self, ctx: &egui::Context, rs: &egui_wgpu::RenderState, scene: &Scene) {
+        let pakenoba_core::scene::Backdrop::Shelf(shelf) = scene.backdrop else { return };
+        let Some(id) = shelf.upper_variant.filter(|&v| shelf.upper_across > 0 && Some(v) != self.variants.active) else { return };
+        let Some(index) = self.variants.list.iter().position(|v| v.id == id) else { return };
+        let key = self.variant_art_key(id);
+        if self.renderer.as_ref().is_some_and(|r| r.has_variant_art(id, key)) {
+            return;
+        }
+        let Some(view) = self.variant_views().into_iter().nth(index) else { return };
+        let kept = std::mem::replace(&mut self.decals, view.decals);
+        let kept_info = std::mem::replace(&mut self.info, view.info);
+        let kept_finishes = std::mem::replace(&mut self.finishes, view.finishes);
+        let marks = self.clean_art(ctx, rs);
+        if let Some(renderer) = self.renderer.as_mut() {
+            renderer.keep_variant_art(id, key);
+        }
+        self.restore_marks(marks);
+        self.decals = kept;
+        self.info = kept_info;
+        self.finishes = kept_finishes;
+        let marks = self.clean_art(ctx, rs);
+        self.restore_marks(marks);
+        self.refresh_info();
+    }
+
+    /// バリエーション `id` の絵の印（案件の中身と、紙の大きさが変わると変わる）。
+    pub(super) fn variant_art_key(&self, id: u32) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (self.fingerprint(), id, self.sheet.w, self.sheet.h).hash(&mut h);
+        h.finish()
+    }
+
     /// いまの視点の箱を、`size` の画像に描く。`frame` が真なら、開けきった箱が収まる視点にする（動画で、コマごとに大きさが変わらないように）。
     /// `scene` があれば、その場面（棚やテーブル、いっしょに置く物）の中に描く。
     #[allow(clippy::too_many_arguments)]
@@ -278,6 +313,8 @@ impl App {
         let mut mesh = self.template.build_mesh_at(self.fold, [1.0 - open[0], 1.0 - open[1]]);
         let mut fit = if frame { self.template.build_mesh_at(self.fold, [0.0, 1.0 - open[1]]) } else { mesh.clone() };
         let mut placed = Vec::new();
+        let mut mesh_extra = Vec::new();
+        let (mut upper_boxes, mut upper_variant) = (Vec::new(), None);
         // 場面では、真ん中の手前にこの箱、棚のほかの場所に閉じた箱。視点は、並べた箱と物に合わせる。
         if let Some(scene) = scene.filter(|s| !s.is_empty()) {
             let closed = self.template.build_mesh_at(self.fold, [1.0, 1.0]);
@@ -287,16 +324,34 @@ impl App {
             let uv_of = |p: [f32; 2]| [(p[0] - t.min[0]) / (t.max[0] - t.min[0]), (t.max[1] - p[1]) / (t.max[1] - t.min[1])];
             let toward = super::scene::facing(&closed, &t.panels[front].outline, uv_of).unwrap_or([yaw.sin(), 0.0, yaw.cos()]);
             let axes = super::scene::frame_of(&closed, toward);
+            // 棚の上の段に置く物は、上の段の棚板の上から測る。
+            let lift = super::scene::upper_lift(&closed, &scene.backdrop);
             let mut bounds = Vec::new();
             for object in scene.objects.iter().filter(|o| !o.hidden) {
                 if let Some(thing) = super::objects::loaded(object) {
-                    let (parts, b) = super::objects::place(&thing, object, &axes, object.file.id());
+                    let mut frame = axes;
+                    if object.upper {
+                        frame.origin[1] += lift;
+                    }
+                    let (parts, b) = super::objects::place(&thing, object, &frame, object.file.id());
                     placed.extend(parts);
                     bounds.push(b);
                 }
             }
-            let (all, boxes) = super::scene::build(&mesh, &closed, toward, &scene.backdrop, &bounds);
-            let mut seen = boxes;
+            let built = super::scene::build(&mesh, &closed, toward, &scene.backdrop, &bounds);
+            let (all, mut upper) = (built.all, built.upper);
+            // 上の段の箱: 別のバリエーションなら、その絵（覚えてあれば）で描く。なければ、いまの絵で。
+            let variant = match scene.backdrop {
+                pakenoba_core::scene::Backdrop::Shelf(shelf) => shelf.upper_variant.filter(|&v| Some(v) != self.variants.active && self.renderer.as_ref().is_some_and(|r| r.has_variant_art(v, self.variant_art_key(v)))),
+                _ => None,
+            };
+            if variant.is_none() {
+                mesh_extra.append(&mut upper);
+            } else {
+                upper_boxes = upper;
+                upper_variant = variant;
+            }
+            let mut seen = built.fit;
             if seen.is_empty() {
                 seen = if frame { Vec::new() } else { mesh.clone() };
             }
@@ -314,17 +369,21 @@ impl App {
                 fit = seen;
             }
             mesh = all;
+            mesh.append(&mut mesh_extra);
         }
         let aspect = size[0] as f32 / size[1] as f32;
         // 動画は、開けきった箱が画面いっぱいに収まる視点（向きだけ、いまの視点から取る）。
         // 場面の絵は、並べた箱が絵の中に収まるように（立体の表示の枠の形には合わせない）。
         let (view_aspect, zoom) = if frame { (aspect, 1.25) } else if scene.is_some() { (aspect, self.zoom) } else { (self.solid_aspect, self.zoom) };
-        let whole = mesh.iter().chain(placed.iter().flat_map(|p| &p.vertices)).map(|v| v.pos);
+        let whole = mesh.iter().chain(&upper_boxes).chain(placed.iter().flat_map(|p| &p.vertices)).map(|v| v.pos);
         let view_proj = camera(&fit, whole, aspect, view_aspect, yaw, self.pitch, zoom, self.ortho);
         let holes = self.holes();
         // 書き出す絵は、画面の見え方の模擬にかかわらず、そのままの色で描く。
         let look = Look { vision: crate::vision::Vision::Normal, ..self.look(yaw, self.pitch) };
-        let extras: Vec<crate::gpu::Extra> = placed.iter().map(|p| crate::gpu::Extra { key: p.key, image: (p.image.w as u32, p.image.h as u32, &p.image.rgba), vertices: &p.vertices }).collect();
+        let mut extras: Vec<crate::gpu::Extra> = placed.iter().map(|p| crate::gpu::Extra { art: crate::gpu::ExtraArt::Image { key: p.key, image: (p.image.w as u32, p.image.h as u32, &p.image.rgba) }, vertices: &p.vertices }).collect();
+        if let Some(v) = upper_variant {
+            extras.push(crate::gpu::Extra { art: crate::gpu::ExtraArt::Variant(v), vertices: &upper_boxes });
+        }
         self.renderer.get_or_insert_with(|| BoxRenderer::new(rs)).capture(rs, size, &mesh, &extras, view_proj, &look, holes, background)
     }
 
@@ -347,6 +406,9 @@ impl App {
         let background = BACKGROUNDS[self.output.background].1;
         let kept = self.clean_art(ctx, &rs);
         let scene = (self.output_kind == SHELF_OUTPUT).then(|| self.scene.clone());
+        if let Some(scene) = &scene {
+            self.prepare_scene_art(ctx, &rs, scene);
+        }
         let result = self.render_box(&rs, size, self.open, self.yaw, background, false, scene.as_ref()).and_then(|rgba| png_bytes(size[0], size[1], &rgba));
         self.restore_marks(kept);
         match result.and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string())) {
@@ -502,6 +564,9 @@ impl App {
         let background = BACKGROUNDS[self.output.background.min(1)].1;
         // 止まった絵のプレビューは、いまの視点と開き具合で、書き出す絵と同じように描く（視点を回すと付いてくる）。
         let scene = (still || self.output.movie_scene).then(|| self.scene.clone());
+        if let Some(scene) = &scene {
+            self.prepare_scene_art(ctx, &rs, scene);
+        }
         let drawn = if still { self.render_box(&rs, PREVIEW_SIZE, self.open, self.yaw, background, false, scene.as_ref()) } else { self.render_box(&rs, PREVIEW_SIZE, [open, 0.0], yaw0 + swing, background, true, scene.as_ref()) };
         if let Ok(rgba) = drawn {
             let image = egui::ColorImage::from_rgba_unmultiplied([PREVIEW_SIZE[0] as usize, PREVIEW_SIZE[1] as usize], &rgba);
@@ -595,6 +660,9 @@ impl App {
             let size = MOVIE_SIZES[self.output.movie_size].1;
             let background = BACKGROUNDS[self.output.background.min(1)].1;
             let scene = self.output.movie_scene.then(|| self.scene.clone());
+            if let Some(scene) = &scene {
+                self.prepare_scene_art(ctx, &rs, scene);
+            }
             let rendered = self.render_box(&rs, size, [open, 0.0], yaw0 + swing, background, true, scene.as_ref());
             let job = self.movie.as_mut().expect("movie job present");
             match rendered {

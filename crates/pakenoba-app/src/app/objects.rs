@@ -649,7 +649,7 @@ mod tests {
     fn 物は_底の真ん中を場所に置き_長い辺を大きさにそろえる() {
         let thing = square([1.0; 4], None);
         let frame = Frame { front: [0.0, 0.0, 1.0], side: [1.0, 0.0, 0.0], origin: [0.0, 10.0, 0.0] };
-        let object = Object { file: Asset::new("a.glb", to_glb(&thing).unwrap(), [0.0, 0.0], ""), at: [5.0, 0.0, 100.0], turn: 0.0, tilt: 0.0, size: 40.0, hidden: false };
+        let object = Object { file: Asset::new("a.glb", to_glb(&thing).unwrap(), [0.0, 0.0], ""), at: [5.0, 0.0, 100.0], turn: 0.0, tilt: 0.0, size: 40.0, hidden: false, upper: false };
         let (parts, (lo, hi)) = place(&thing, &object, &frame, "a");
         assert_eq!(parts.len(), 1);
         assert_eq!(parts[0].vertices.len(), 9);

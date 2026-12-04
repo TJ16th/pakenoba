@@ -115,11 +115,23 @@ pub struct Shelf {
     /// 横に並べる数（1〜9）と、奥へ並べる数（1〜4）。
     pub across: usize,
     pub deep: usize,
+    /// 上の段に並べる数（横 0〜9。0 なら並べない）と、奥へ並べる数（1〜4）。上の段に並べるときは、上の段の棚板も描く。
+    pub upper_across: usize,
+    pub upper_deep: usize,
+    /// 上の段に並べるバリエーション（印）。None なら、いま選んでいるもの（下の段と同じ）。
+    pub upper_variant: Option<u32>,
+}
+
+impl Shelf {
+    /// 上の段の棚板があるか。
+    pub fn has_upper(&self) -> bool {
+        self.upper || self.upper_across > 0
+    }
 }
 
 impl Default for Shelf {
     fn default() -> Self {
-        Shelf { board: Material::White, back: Material::LightGray, rail: Some(Material::Black), upper: true, across: 3, deep: 2 }
+        Shelf { board: Material::White, back: Material::LightGray, rail: Some(Material::Black), upper: true, across: 3, deep: 2, upper_across: 0, upper_deep: 1, upper_variant: None }
     }
 }
 
@@ -174,6 +186,8 @@ pub struct Object {
     /// 大きさ（mm。いちばん長い辺）。
     pub size: f32,
     pub hidden: bool,
+    /// 棚の上の段に置くか（棚のときだけ。`at` の高さは、その段の棚板から測る）。
+    pub upper: bool,
 }
 
 /// 場面。

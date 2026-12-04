@@ -2097,3 +2097,11 @@ blend	Color	カラー
 	Scene picture	場面の絵
 	PNG · on a shelf or table, with 3D objects	PNG・棚やテーブルに、3D の物と
 	Scene picture (shelf, table, 3D objects)	場面の絵（棚、テーブル、3D の物）
+	Boxes on the upper shelf (0 for none). They stand closed	上の段に並べる箱の数（0 なら並べない）。閉じたまま並べます
+	On the upper shelf	上の段に置く
+	Same as the lower shelf	下の段と同じ
+	The board of the shelf above. It is always drawn when boxes stand on it	上の段の棚板。上の段に箱を並べるときは、いつも描きます
+	The lower shelf shows the variant you are editing	下の段は、いま編集しているバリエーションです
+	Up is measured from the upper shelf board	「上」は、上の段の棚板から測ります
+	Upper shelf	上の段
+	Variant	バリエーション

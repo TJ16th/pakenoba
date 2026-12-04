@@ -61,7 +61,8 @@ impl App {
     pub(super) fn scene_settings(&mut self, ui: &mut egui::Ui) {
         let mut scene = self.scene.clone();
         let mut add = false;
-        scene_form(ui, &mut scene, &mut add);
+        let variants: Vec<(u32, String)> = self.variants.list.iter().map(|v| (v.id, v.name.clone())).collect();
+        scene_form(ui, &mut scene, &mut add, &variants);
         if scene != self.scene {
             let now = ui.input(|i| i.time);
             let key = egui::Id::unique("scene-edit-time");
@@ -108,7 +109,7 @@ impl App {
         let across = w.max(d);
         let size = (across.min(h) * 0.8).clamp(*OBJECT_SIZE.start(), *OBJECT_SIZE.end());
         let near = w.min(d);
-        let object = Object { file, at: [0.0, 0.0, near / 2.0 + size * 0.6 + 10.0], turn: 0.0, tilt: 0.0, size, hidden: false };
+        let object = Object { file, at: [0.0, 0.0, near / 2.0 + size * 0.6 + 10.0], turn: 0.0, tilt: 0.0, size, hidden: false, upper: false };
         self.checkpoint();
         self.scene.objects.push(object);
         self.say(t!("Added {} to the scene", path.file_name().and_then(|n| n.to_str()).unwrap_or("")));
@@ -117,7 +118,8 @@ impl App {
 }
 
 /// 場面の設定の欄（場面の写しを変える）。`add` は、物を足すボタンが押されたか。
-fn scene_form(ui: &mut egui::Ui, scene: &mut Scene, add: &mut bool) {
+/// `variants` は、案件のバリエーション（印と名前）。棚の上の段に並べるものを選ぶのに使う。
+fn scene_form(ui: &mut egui::Ui, scene: &mut Scene, add: &mut bool, variants: &[(u32, String)]) {
     form_row(ui, t!("Place"), |ui| {
         let mut which = match scene.backdrop {
             Backdrop::None => 0,
@@ -138,21 +140,48 @@ fn scene_form(ui: &mut egui::Ui, scene: &mut Scene, add: &mut bool) {
             form_row(ui, t!("Shelf board"), |ui| material_combo(ui, "shelf-board", &mut shelf.board));
             form_row(ui, t!("Back panel"), |ui| material_combo(ui, "shelf-back", &mut shelf.back));
             form_row(ui, t!("Price rail"), |ui| optional_material(ui, "shelf-rail", &mut shelf.rail, Material::Black));
-            form_row(ui, "", |ui| {
-                ui.checkbox(&mut shelf.upper, t!("Shelf above"));
-            });
             form_row(ui, t!("Side by side"), |ui| {
                 ui.add(egui::DragValue::new(&mut shelf.across).range(1..=9).speed(0.05));
             });
             form_row(ui, t!("Rows back"), |ui| {
                 ui.add(egui::DragValue::new(&mut shelf.deep).range(1..=4).speed(0.05));
             });
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new(t!("Upper shelf")).strong());
+            form_row(ui, "", |ui| {
+                ui.add_enabled(shelf.upper_across == 0, egui::Checkbox::new(&mut shelf.upper, t!("Shelf above"))).on_hover_text(t!("The board of the shelf above. It is always drawn when boxes stand on it"));
+            });
+            form_row(ui, t!("Side by side"), |ui| {
+                ui.add(egui::DragValue::new(&mut shelf.upper_across).range(0..=9).speed(0.05)).on_hover_text(t!("Boxes on the upper shelf (0 for none). They stand closed"));
+            });
+            if shelf.upper_across > 0 {
+                form_row(ui, t!("Rows back"), |ui| {
+                    ui.add(egui::DragValue::new(&mut shelf.upper_deep).range(1..=4).speed(0.05));
+                });
+                if !variants.is_empty() {
+                    form_row(ui, t!("Variant"), |ui| {
+                        let name = |v: Option<u32>| match v.and_then(|id| variants.iter().find(|(i, _)| *i == id)) {
+                            Some((_, name)) => name.clone(),
+                            None => t!("Same as the lower shelf").to_owned(),
+                        };
+                        egui::ComboBox::from_id_salt("upper-variant").width(ui.available_width()).selected_text(name(shelf.upper_variant)).show_ui(ui, |ui| {
+                            ui.selectable_value(&mut shelf.upper_variant, None, t!("Same as the lower shelf"));
+                            for (id, label) in variants {
+                                ui.selectable_value(&mut shelf.upper_variant, Some(*id), label);
+                            }
+                        })
+                        .response
+                        .on_hover_text(t!("The lower shelf shows the variant you are editing"));
+                    });
+                }
+            }
         }
         Backdrop::Table(table) => {
             form_row(ui, t!("Table top"), |ui| material_combo(ui, "table-top", &mut table.top));
             form_row(ui, t!("Wall"), |ui| optional_material(ui, "table-wall", &mut table.wall, Material::LightGray));
         }
     }
+    let upper_shelf = matches!(scene.backdrop, Backdrop::Shelf(shelf) if shelf.has_upper());
     ui.add_space(6.0);
     ui.label(egui::RichText::new(t!("3D objects")).strong());
     let mut remove = None;
@@ -172,6 +201,11 @@ fn scene_form(ui: &mut egui::Ui, scene: &mut Scene, add: &mut bool) {
                         }
                     });
                 });
+                if upper_shelf {
+                    form_row(ui, "", |ui| {
+                        ui.checkbox(&mut object.upper, t!("On the upper shelf")).on_hover_text(t!("Up is measured from the upper shelf board"));
+                    });
+                }
                 let mm = t!(" mm");
                 form_row(ui, t!("Across"), |ui| {
                     ui.add(egui::DragValue::new(&mut object.at[0]).speed(1.0).max_decimals(1).suffix(mm)).on_hover_text(t!("To the right of the box (minus is left)"));
