@@ -16,6 +16,7 @@ use eframe::egui;
 use eframe::egui_wgpu;
 
 use pakenoba_core::math::{Mat4, look_at, mat4_mul};
+use pakenoba_core::scene::Scene;
 use pakenoba_core::template::bounding_sphere;
 
 use super::{App, Shown};
@@ -25,7 +26,7 @@ use crate::paint::{Canvas, Marks, paint};
 use crate::print::{Paper, PrintSettings, ReadyColor, ReadySide, SheetPrint, print_pdf, print_ready_pdf, tile};
 
 /// 出力の種類（左の一覧の順）。
-pub(super) const OUTPUTS: [(&str, bool); 12] = [("Dieline (PSD)", true), ("16:9 image (for slides)", true), ("Box-opening video", true), ("Store shelf picture", true), ("Full-size dieline (printed on A4 or A3 sheets)", true), ("Peek-in view (webcam)", true), ("Print-ready PDF (full size, with finish plates)", true), ("Images for generative AI (ControlNet, Firefly)", true), ("3D model (GLB, OBJ)", true), ("Variants side by side", true), ("Proof sheets (PDF)", true), ("Color vision check", true)];
+pub(super) const OUTPUTS: [(&str, bool); 12] = [("Dieline (PSD)", true), ("16:9 image (for slides)", true), ("Box-opening video", true), ("Scene picture (shelf, table, 3D objects)", true), ("Full-size dieline (printed on A4 or A3 sheets)", true), ("Peek-in view (webcam)", true), ("Print-ready PDF (full size, with finish plates)", true), ("Images for generative AI (ControlNet, Firefly)", true), ("3D model (GLB, OBJ)", true), ("Variants side by side", true), ("Proof sheets (PDF)", true), ("Color vision check", true)];
 /// バリエーションを並べた絵の出力の番号。
 pub(super) const COMPARE_OUTPUT: usize = 9;
 /// 校正紙の出力の番号。
@@ -83,9 +84,9 @@ pub(super) struct OutputSettings {
     /// 動画の形式。
     pub movie_format: MovieFormat,
     /// 店の棚に並べるときの、並べる数。
-    pub shelf: super::scene::Shelf,
     /// 箱開けの動画を、店の棚に並べて描く。
-    pub movie_shelf: bool,
+    /// 動画も、場面（棚、テーブル、物）の中で描くか。
+    pub movie_scene: bool,
     /// 3D の書き出しの絵の細かさ（`model3d::MODEL_DETAILS` の番号）。
     pub model_detail: usize,
     pub print: PrintSettings,
@@ -154,7 +155,7 @@ impl ReadyColorChoice {
 
 impl Default for OutputSettings {
     fn default() -> Self {
-        OutputSettings { shot_size: 0, background: 0, movie_size: 0, movie_seconds: 3.0, movie_turn: true, movie_format: if super::mp4::available() { MovieFormat::Mp4 } else { MovieFormat::Gif }, shelf: super::scene::Shelf::default(), movie_shelf: false, model_detail: 2, print: PrintSettings::default(), dpi: 350, bleed: 3.0, view_size: 0, even_faces: true, color: ReadyColorChoice::Rgb, assembled: false, all_variants: false, compare_3d: true, compare_marks: true, proof_paper: Paper::A4, compare_vision: crate::vision::Vision::Normal }
+        OutputSettings { shot_size: 0, background: 0, movie_size: 0, movie_seconds: 3.0, movie_turn: true, movie_format: if super::mp4::available() { MovieFormat::Mp4 } else { MovieFormat::Gif }, movie_scene: false, model_detail: 2, print: PrintSettings::default(), dpi: 350, bleed: 3.0, view_size: 0, even_faces: true, color: ReadyColorChoice::Rgb, assembled: false, all_variants: false, compare_3d: true, compare_marks: true, proof_paper: Paper::A4, compare_vision: crate::vision::Vision::Normal }
     }
 }
 
@@ -200,8 +201,11 @@ pub(super) fn movie_pose(frame: u32, total: u32, turn: bool) -> (f32, f32) {
 /// 箱の視点（立体の表示と同じ計算）。返すのは、投影と視点をかけたもの。
 /// `view_aspect` は立体の表示の縦横比。画像は、立体の表示の中央を `aspect` の縦横比で切り抜いた範囲にする
 /// （出力の工程で、立体の表示の上に描いた枠の中と同じになる）。
-fn camera(mesh: &[pakenoba_core::template::Vertex], aspect: f32, view_aspect: f32, yaw: f32, pitch: f32, zoom: f32, ortho: bool) -> Mat4 {
+/// `whole` は描くもののすべて（視点は `mesh` に合わせ、遠くの場面まで描けるように、奥の限りは `whole` まで広げる）。
+#[allow(clippy::too_many_arguments)]
+fn camera(mesh: &[pakenoba_core::template::Vertex], whole: impl Iterator<Item = [f32; 3]>, aspect: f32, view_aspect: f32, yaw: f32, pitch: f32, zoom: f32, ortho: bool) -> Mat4 {
     let (center, radius) = bounding_sphere(mesh);
+    let reach = whole.map(|p| ((p[0] - center[0]).powi(2) + (p[1] - center[1]).powi(2) + (p[2] - center[2]).powi(2)).sqrt()).fold(radius, f32::max);
     let fov = 30f32.to_radians();
     let dist = radius / (fov * 0.5).sin() * 1.1 / zoom / view_aspect.min(1.0);
     // 枠の高さが、立体の表示の高さのどれだけか。そのぶん、縦の画角を狭める。
@@ -211,7 +215,7 @@ fn camera(mesh: &[pakenoba_core::template::Vertex], aspect: f32, view_aspect: f3
     let eye = [center[0] + dir[0] * dist, center[1] + dir[1] * dist, center[2] + dir[2] * dist];
     let view = look_at(eye, center, up);
     // 平行投影の表示なら、画像も平行投影にする。
-    let proj = super::views::projection(ortho, fov_out, aspect, dist, radius);
+    let proj = super::views::projection(ortho, fov_out, aspect, dist, reach);
     mat4_mul(&proj, &view)
 }
 
@@ -268,36 +272,60 @@ impl App {
     }
 
     /// いまの視点の箱を、`size` の画像に描く。`frame` が真なら、開けきった箱が収まる視点にする（動画で、コマごとに大きさが変わらないように）。
+    /// `scene` があれば、その場面（棚やテーブル、いっしょに置く物）の中に描く。
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn render_box(&mut self, rs: &egui_wgpu::RenderState, size: [u32; 2], open: [f32; 2], yaw: f32, background: [f32; 4], frame: bool, shelf: Option<super::scene::Shelf>) -> Result<Vec<u8>, String> {
+    pub(super) fn render_box(&mut self, rs: &egui_wgpu::RenderState, size: [u32; 2], open: [f32; 2], yaw: f32, background: [f32; 4], frame: bool, scene: Option<&Scene>) -> Result<Vec<u8>, String> {
         let mut mesh = self.template.build_mesh_at(self.fold, [1.0 - open[0], 1.0 - open[1]]);
         let mut fit = if frame { self.template.build_mesh_at(self.fold, [0.0, 1.0 - open[1]]) } else { mesh.clone() };
-        // 棚に並べるときは、真ん中の手前にこの箱、ほかの場所に閉じた箱。視点は、並べた箱に合わせる。
-        if let Some(shelf) = shelf {
+        let mut placed = Vec::new();
+        // 場面では、真ん中の手前にこの箱、棚のほかの場所に閉じた箱。視点は、並べた箱と物に合わせる。
+        if let Some(scene) = scene.filter(|s| !s.is_empty()) {
             let closed = self.template.build_mesh_at(self.fold, [1.0, 1.0]);
-            // 棚の手前は、箱の正面の向き。分からなければ、見ている側。
+            // 場面の手前は、箱の正面の向き。分からなければ、見ている側。
             let (front, _) = self.dims.front_and_around(&self.template);
             let t = &self.template;
             let uv_of = |p: [f32; 2]| [(p[0] - t.min[0]) / (t.max[0] - t.min[0]), (t.max[1] - p[1]) / (t.max[1] - t.min[1])];
             let toward = super::scene::facing(&closed, &t.panels[front].outline, uv_of).unwrap_or([yaw.sin(), 0.0, yaw.cos()]);
-            let (scene, boxes) = super::scene::shelf(&mesh, &closed, toward, shelf);
+            let axes = super::scene::frame_of(&closed, toward);
+            let mut bounds = Vec::new();
+            for object in scene.objects.iter().filter(|o| !o.hidden) {
+                if let Some(thing) = super::objects::loaded(object) {
+                    let (parts, b) = super::objects::place(&thing, object, &axes, object.file.id());
+                    placed.extend(parts);
+                    bounds.push(b);
+                }
+            }
+            let (all, boxes) = super::scene::build(&mesh, &closed, toward, &scene.backdrop, &bounds);
+            let mut seen = boxes;
+            if seen.is_empty() {
+                seen = if frame { Vec::new() } else { mesh.clone() };
+            }
+            // 物も、絵に収まるように（外接する箱の角を足す）。
+            for (lo, hi) in &bounds {
+                for k in 0..8 {
+                    let pos = [if k & 1 == 0 { lo[0] } else { hi[0] }, if k & 2 == 0 { lo[1] } else { hi[1] }, if k & 4 == 0 { lo[2] } else { hi[2] }];
+                    seen.push(pakenoba_core::template::Vertex { pos, normal: [0.0, 1.0, 0.0], uv: [0.0; 2], kind: 0.0 });
+                }
+            }
             if frame {
                 // 動画は、開けきった真ん中の箱も入るように。
-                fit.extend(boxes);
+                fit.extend(seen);
             } else {
-                fit = boxes;
+                fit = seen;
             }
-            mesh = scene;
+            mesh = all;
         }
         let aspect = size[0] as f32 / size[1] as f32;
         // 動画は、開けきった箱が画面いっぱいに収まる視点（向きだけ、いまの視点から取る）。
-        // 棚の絵は、並べた箱が絵の中に収まるように（立体の表示の枠の形には合わせない）。
-        let (view_aspect, zoom) = if frame { (aspect, 1.25) } else if shelf.is_some() { (aspect, self.zoom) } else { (self.solid_aspect, self.zoom) };
-        let view_proj = camera(&fit, aspect, view_aspect, yaw, self.pitch, zoom, self.ortho);
+        // 場面の絵は、並べた箱が絵の中に収まるように（立体の表示の枠の形には合わせない）。
+        let (view_aspect, zoom) = if frame { (aspect, 1.25) } else if scene.is_some() { (aspect, self.zoom) } else { (self.solid_aspect, self.zoom) };
+        let whole = mesh.iter().chain(placed.iter().flat_map(|p| &p.vertices)).map(|v| v.pos);
+        let view_proj = camera(&fit, whole, aspect, view_aspect, yaw, self.pitch, zoom, self.ortho);
         let holes = self.holes();
         // 書き出す絵は、画面の見え方の模擬にかかわらず、そのままの色で描く。
         let look = Look { vision: crate::vision::Vision::Normal, ..self.look(yaw, self.pitch) };
-        self.renderer.get_or_insert_with(|| BoxRenderer::new(rs)).capture(rs, size, &mesh, view_proj, &look, holes, background)
+        let extras: Vec<crate::gpu::Extra> = placed.iter().map(|p| crate::gpu::Extra { key: p.key, image: (p.image.w as u32, p.image.h as u32, &p.image.rgba), vertices: &p.vertices }).collect();
+        self.renderer.get_or_insert_with(|| BoxRenderer::new(rs)).capture(rs, size, &mesh, &extras, view_proj, &look, holes, background)
     }
 
     /// 抜き穴を、絵柄の座標（0〜1）に直したもの。
@@ -318,8 +346,8 @@ impl App {
         let size = SHOT_SIZES[self.output.shot_size].1;
         let background = BACKGROUNDS[self.output.background].1;
         let kept = self.clean_art(ctx, &rs);
-        let shelf = (self.output_kind == SHELF_OUTPUT).then_some(self.output.shelf);
-        let result = self.render_box(&rs, size, self.open, self.yaw, background, false, shelf).and_then(|rgba| png_bytes(size[0], size[1], &rgba));
+        let scene = (self.output_kind == SHELF_OUTPUT).then(|| self.scene.clone());
+        let result = self.render_box(&rs, size, self.open, self.yaw, background, false, scene.as_ref()).and_then(|rgba| png_bytes(size[0], size[1], &rgba));
         self.restore_marks(kept);
         match result.and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string())) {
             Ok(()) => self.say(t!("Saved {} ({} x {} px)", path.display(), size[0], size[1])),
@@ -473,7 +501,8 @@ impl App {
         let (open, swing) = movie_pose(frame, total, self.output.movie_turn);
         let background = BACKGROUNDS[self.output.background.min(1)].1;
         // 止まった絵のプレビューは、いまの視点と開き具合で、書き出す絵と同じように描く（視点を回すと付いてくる）。
-        let drawn = if still { self.render_box(&rs, PREVIEW_SIZE, self.open, self.yaw, background, false, Some(self.output.shelf)) } else { self.render_box(&rs, PREVIEW_SIZE, [open, 0.0], yaw0 + swing, background, true, self.output.movie_shelf.then_some(self.output.shelf)) };
+        let scene = (still || self.output.movie_scene).then(|| self.scene.clone());
+        let drawn = if still { self.render_box(&rs, PREVIEW_SIZE, self.open, self.yaw, background, false, scene.as_ref()) } else { self.render_box(&rs, PREVIEW_SIZE, [open, 0.0], yaw0 + swing, background, true, scene.as_ref()) };
         if let Ok(rgba) = drawn {
             let image = egui::ColorImage::from_rgba_unmultiplied([PREVIEW_SIZE[0] as usize, PREVIEW_SIZE[1] as usize], &rgba);
             if let Some(preview) = self.movie_preview.as_mut() {
@@ -565,7 +594,8 @@ impl App {
             let (open, swing) = movie_pose(frame, total, self.output.movie_turn);
             let size = MOVIE_SIZES[self.output.movie_size].1;
             let background = BACKGROUNDS[self.output.background.min(1)].1;
-            let rendered = self.render_box(&rs, size, [open, 0.0], yaw0 + swing, background, true, self.output.movie_shelf.then_some(self.output.shelf));
+            let scene = self.output.movie_scene.then(|| self.scene.clone());
+            let rendered = self.render_box(&rs, size, [open, 0.0], yaw0 + swing, background, true, scene.as_ref());
             let job = self.movie.as_mut().expect("movie job present");
             match rendered {
                 Ok(rgba) => {
@@ -823,17 +853,6 @@ impl App {
         });
     }
 
-    /// 店の棚に並べる数（横と奥）。
-    fn shelf_counts(&mut self, ui: &mut egui::Ui) {
-        let shelf = &mut self.output.shelf;
-        form_row(ui, t!("Side by side"), |ui| {
-            ui.add(egui::DragValue::new(&mut shelf.across).range(1..=9).speed(0.05));
-        });
-        form_row(ui, t!("Rows back"), |ui| {
-            ui.add(egui::DragValue::new(&mut shelf.deep).range(1..=4).speed(0.05));
-        });
-    }
-
     /// 書き出す絵の画素の数と、細かさの足りない画像の注意。
     fn resolution_info(&self, ui: &mut egui::Ui) {
         let frame = self.export_frame();
@@ -904,7 +923,7 @@ impl App {
             }
             1 | SHELF_OUTPUT => {
                 if kind == SHELF_OUTPUT {
-                    ui.label(t!("Saves a 16:9 image (PNG) of the box on a store shelf, with copies standing beside and behind it. The shelf faces the side you look from; set the angle and size on the box in the middle."));
+                    ui.label(t!("Saves a 16:9 image (PNG) of the box in a scene: on a store shelf with copies beside and behind it, or on a table, with 3D objects such as the product itself. The scene faces the front of the box; set the angle and size on the box in the middle."));
                 } else {
                     ui.label(t!("Saves the box as you see it now as a 16:9 image (PNG). Set the angle and size by dragging and scrolling on the box in the middle."));
                 }
@@ -923,12 +942,10 @@ impl App {
                             }
                         });
                     });
-                    if kind == SHELF_OUTPUT {
-                        self.shelf_counts(ui);
-                    }
                 });
                 if kind == SHELF_OUTPUT {
-                    info(ui, t!("The box in the middle shows only your box. Press Preview to see the shelf as it will be saved."));
+                    settings_section(ui, |ui| self.scene_settings(ui));
+                    info(ui, t!("The preview shows the picture as it will be saved; turn the box to change the angle. The scene is saved with the project."));
                 } else {
                     info(ui, t!("The frame in the middle shows what goes into the image."));
                 }
@@ -963,11 +980,8 @@ impl App {
                         ui.checkbox(&mut self.output.movie_turn, t!("Turn slightly while opening"));
                     });
                     form_row(ui, "", |ui| {
-                        ui.checkbox(&mut self.output.movie_shelf, t!("On a store shelf")).on_hover_text(t!("Copies of the box stand closed beside and behind it on a shelf; the front middle one opens"));
+                        ui.add_enabled(!self.scene.is_empty(), egui::Checkbox::new(&mut self.output.movie_scene, t!("In the scene"))).on_hover_text(t!("Uses the scene set in Scene picture (shelf or table, and 3D objects). The box in the middle opens"));
                     });
-                    if self.output.movie_shelf {
-                        self.shelf_counts(ui);
-                    }
                 });
                 if !self.template.can_open_at(0) {
                     warn(ui, t!("This box type has no opening motion."));
@@ -1288,7 +1302,7 @@ pub(super) const OUTPUT_NAMES: [(&str, &str); 12] = [
     ("Dieline", "PSD · with layers"),
     ("16:9 image", "PNG · for slides"),
     ("Box-opening video", "MP4 / GIF"),
-    ("Store shelf picture", "PNG · copies of the box on a shelf"),
+    ("Scene picture", "PNG · on a shelf or table, with 3D objects"),
     ("Full-size dieline", "PDF · split into A4 or A3 sheets"),
     ("Peek-in view", "Webcam"),
     ("Print-ready PDF", "Full size · finish plates · CMYK"),

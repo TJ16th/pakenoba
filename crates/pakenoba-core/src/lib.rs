@@ -18,5 +18,6 @@ pub mod series;
 pub mod material;
 pub mod math;
 pub mod project;
+pub mod scene;
 pub mod surface;
 pub mod template;

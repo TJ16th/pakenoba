@@ -166,6 +166,124 @@ fn fibers(p: vec2<f32>) -> f32 {
     return v;
 }
 
+// 場面（棚、テーブル、壁）の材質。`id` は `pakenoba_core::scene::Material::ALL` の並び。
+// `w` は世界の場所（mm）、`along` は木目の向き（横の軸）、`foot` は 1 画素が覆う mm（細かい模様を遠くで薄くする）。
+struct Surface {
+    color: vec3<f32>,
+    rough: f32,
+    metal: f32,
+};
+
+fn fbm2(p: vec2<f32>) -> f32 {
+    var v = 0.0;
+    var a = 0.5;
+    var q = p;
+    for (var i = 0; i < 4; i++) {
+        v += value_noise(q) * a;
+        q = q * 2.03 + vec2<f32>(13.1, 7.7);
+        a *= 0.5;
+    }
+    return v / 0.9375;
+}
+
+fn wood(a: f32, c: f32, foot: f32, light: vec3<f32>, dark: vec3<f32>) -> vec3<f32> {
+    // 年輪: 木目に直角な向きの、ゆがんだ縞。木目の向きには、ゆっくり流れる。
+    let warp = fbm2(vec2<f32>(a * 0.004, c * 0.02)) * 5.0;
+    let t = c * 0.11 + warp;
+    let ring = smoothstep(0.15, 0.85, abs(fract(t) * 2.0 - 1.0));
+    let fine = 1.0 - smoothstep(0.4, 1.5, foot);
+    let streak = mix(0.5, value_noise(vec2<f32>(a * 0.03, c * 1.7)), fine);
+    var col = mix(dark, light, ring * 0.7 + streak * 0.3);
+    return col * (0.92 + 0.16 * value_noise(vec2<f32>(a * 0.002, c * 0.004)));
+}
+
+fn scene_surface(id: i32, w: vec3<f32>, n: vec3<f32>, along_z: bool, foot: f32) -> Surface {
+    // 面の上の 2 つの量: 横の軸に沿った量 a と、それに直角な量 c（上下の面なら奥行き、立った面なら高さ）。
+    var a = w.x;
+    var d = w.z;
+    if along_z {
+        a = w.z;
+        d = w.x;
+    }
+    var c = d;
+    if abs(n.y) < 0.5 {
+        c = w.y + d * 0.37;
+    }
+    var s: Surface;
+    s.rough = 0.55;
+    s.metal = 0.0;
+    let fine = 1.0 - smoothstep(0.3, 1.2, foot);
+    switch id {
+        case 1: {
+            s.color = wood(a, c, foot, vec3<f32>(0.58, 0.40, 0.22), vec3<f32>(0.38, 0.23, 0.11));
+            s.rough = 0.5;
+        }
+        case 2: {
+            s.color = wood(a, c, foot, vec3<f32>(0.17, 0.09, 0.05), vec3<f32>(0.07, 0.035, 0.02));
+            s.rough = 0.45;
+        }
+        case 3: {
+            s.color = vec3<f32>(0.022);
+            s.rough = 0.4;
+        }
+        case 4: {
+            // ヘアラインの金属。横の軸に沿って細い筋。
+            let line = mix(0.5, value_noise(vec2<f32>(a * 0.02, c * 6.0)), fine);
+            s.color = vec3<f32>(0.62, 0.63, 0.64) * (0.92 + 0.12 * line);
+            s.rough = 0.22 + 0.1 * line;
+            s.metal = 1.0;
+        }
+        case 5: {
+            let q = vec2<f32>(a + c * 0.6, c - a * 0.3) * 0.0022;
+            let vein = abs(sin((q.x + q.y) * 4.0 + fbm2(q * 1.6) * 7.0));
+            let thin = pow(1.0 - vein, 24.0) + 0.35 * pow(1.0 - abs(sin(q.x * 9.0 + fbm2(q * 3.1 + vec2<f32>(5.0, 1.0)) * 6.0)), 40.0);
+            let cloud = fbm2(q * 5.0);
+            s.color = mix(vec3<f32>(0.80, 0.80, 0.79) * (0.95 + 0.05 * cloud), vec3<f32>(0.33, 0.34, 0.36), thin * 0.8);
+            s.rough = 0.18;
+        }
+        case 6: {
+            let speck = step(0.93, value_noise(vec2<f32>(a, c) * 1.3)) * fine;
+            s.color = vec3<f32>(0.028, 0.028, 0.03) * (0.85 + 0.3 * fbm2(vec2<f32>(a, c) * 0.02)) + vec3<f32>(0.06) * speck;
+            s.rough = 0.3;
+        }
+        case 7: {
+            // 生成りの布: 縦糸と横糸の織り目と、糸のむら。
+            let weave = (sin(a * 3.1) * sin(c * 3.1)) * fine;
+            let slub = value_noise(vec2<f32>(a * 0.4, c * 3.0)) * 0.5 + value_noise(vec2<f32>(a * 3.0, c * 0.4)) * 0.5;
+            s.color = vec3<f32>(0.66, 0.60, 0.50) * (0.92 + 0.06 * weave + 0.1 * (mix(0.5, slub, fine) - 0.5));
+            s.rough = 0.85;
+        }
+        case 8: {
+            s.color = vec3<f32>(0.52, 0.53, 0.54);
+            s.rough = 0.8;
+        }
+        case 9: {
+            s.color = vec3<f32>(0.11, 0.115, 0.12);
+            s.rough = 0.75;
+        }
+        case 10: {
+            let blot = fbm2(vec2<f32>(a, c) * 0.008);
+            let pit = step(0.95, value_noise(vec2<f32>(a, c) * 0.9)) * fine;
+            s.color = vec3<f32>(0.36, 0.355, 0.34) * (0.8 + 0.4 * blot) * (1.0 - 0.35 * pit);
+            s.rough = 0.85;
+        }
+        case 11: {
+            let fib = mix(0.5, fibers(vec2<f32>(a, c) * 0.8), fine);
+            s.color = vec3<f32>(0.42, 0.27, 0.14) * (0.88 + 0.24 * fib);
+            s.rough = 0.8;
+        }
+        case 12: {
+            s.color = vec3<f32>(0.42, 0.03, 0.03);
+            s.rough = 0.45;
+        }
+        default: {
+            s.color = vec3<f32>(0.80, 0.79, 0.76);
+            s.rough = 0.5;
+        }
+    }
+    return s;
+}
+
 // 浮き出しの高さ（mm。見ている側へ出ているほど正）。加工の版の A に入れてある（128 が 0）。
 // 紙の表から押した浮き出しは、裏（箱の内側）から見るとへこみになる。
 const MAX_RELIEF: f32 = 2.0;
@@ -222,8 +340,11 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         t_mm = normalize((dpx * dmy.y - dpy * dmx.y) / det);
         b_mm = normalize((dpy * dmx.x - dpx * dmy.x) / det);
     }
-    // 抜き穴の中は描かない。角の丸い四角として判定する。
+    // 抜き穴の中は描かない。角の丸い四角として判定する（箱の紙だけ）。
     for (var i = 0; i < 2; i++) {
+        if in.kind > 2.5 {
+            break;
+        }
         let hole = globals.holes[i];
         if hole.z > 0.0 {
             let q = abs(in.uv - hole.xy) / hole.zw;
@@ -290,13 +411,32 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     var paper = globals.paper_front;
     var base: vec3<f32>;
     var shade = 1.0;
-    if in.kind > 2.5 {
-        // 書き出しの場面（棚）。色は種類で決める: 3 は白い棚板、4 は背板、5 は値札の帯。UV の x は影（1 で影なし）。
+    var metal = 0.0;
+    if in.kind > 9.5 {
+        // 書き出しの場面（棚、テーブル、壁）。種類は 10 + 材質の番号。UV の x は影（1 で影なし）、y は木目の向き（1 で奥行きの軸）。
+        let foot = max(length(dpx), length(dpy));
+        let sf = scene_surface(i32(round(in.kind - 10.0)), in.world, n0, in.uv.y > 0.5, foot);
+        paper = vec4<f32>(sf.color, sf.rough);
+        base = sf.color;
+        metal = sf.metal;
+        shade = clamp(in.uv.x, 0.0, 1.0);
+    } else if in.kind > 5.5 {
+        // いっしょに置く 3D の物。物の絵（色）を、紙の絵の場所に入れて描く。種類の小数は粗さ、7 から上は金属。
+        let texel = textureSample(art, art_sampler, in.uv);
+        if texel.a < 0.5 {
+            discard;
+        }
+        base = texel.rgb;
+        let k = in.kind - 6.0;
+        metal = step(1.0, k);
+        paper = vec4<f32>(base, clamp(fract(k) / 0.45, 0.04, 1.0));
+    } else if in.kind > 2.5 {
+        // 古い場面の種類（3 は棚板、4 は背板、5 は値札の帯）。
         var c = vec3<f32>(0.80, 0.79, 0.76);
         if in.kind > 4.5 {
             c = vec3<f32>(0.05, 0.055, 0.065);
         } else if in.kind > 3.5 {
-            c = vec3<f32>(0.52, 0.53, 0.55);
+            c = vec3<f32>(0.52, 0.53, 0.54);
         }
         paper = vec4<f32>(c, 0.55);
         base = c;
@@ -329,6 +469,11 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let rough = clamp(paper.a + 0.12 * (grain - 0.5), 0.02, 1.0);
     let f_paper = env_brdf(vec3<f32>(0.04), rough, nv);
     var color = base * irradiance(n) * shade * (1.0 - f_paper) + radiance(r, rough) * f_paper * shade;
+    if metal > 0.0 {
+        // 金属は、景色を自分の色で映す（拡散の色はほとんどない）。
+        let m = radiance(r, rough) * env_brdf(base, rough, nv) + base * irradiance(n) * 0.08;
+        color = mix(color, m * shade, metal);
+    }
     // コート（表だけ）。紙の上の透明な膜の映り込み。膜で返したぶん、下の紙は暗くなる。
     if in.kind < 0.5 && globals.coat.x > 0.0 {
         let fc = env_brdf(vec3<f32>(0.04), globals.coat.y, nv0) * globals.coat.x;
@@ -550,6 +695,19 @@ pub struct BoxRenderer {
     egui_id: Option<egui::TextureId>,
     /// 少しずつ送っている大きな絵（表と裏）。送り終えたら、その絵に替える。
     pending: [Option<PendingArt>; 2],
+    /// 場面にいっしょに置く物の絵（物の部分ごとの印で覚える）。絵は繰り返して貼る。
+    object_binds: std::collections::HashMap<u64, wgpu::BindGroup>,
+    object_sampler: wgpu::Sampler,
+    object_blank: wgpu::TextureView,
+}
+
+/// 書き出す絵に、箱と場面のあとで描く物の部分 1 つ（物の絵を貼った三角形）。
+pub struct Extra<'a> {
+    /// 絵の印（同じ印の絵は、GPU に一度だけ送る）。
+    pub key: u64,
+    /// 絵の幅と高さと、RGBA（sRGB。アルファは乗算なし）。
+    pub image: (u32, u32, &'a [u8]),
+    pub vertices: &'a [Vertex],
 }
 
 /// 何回かに分けて GPU へ送っている絵。
@@ -725,7 +883,19 @@ impl BoxRenderer {
         let env_view = Self::upload_env(rs, &plain);
         let env_bind = Self::env_bind_group(rs, &env_layout, &env_sampler, &env_view);
         let vertex_capacity = 4096;
+        let object_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("scene object"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let object_blank = Self::upload_plain(rs, 1, 1, &[0, 0, 0, 255]);
         BoxRenderer {
+            object_binds: std::collections::HashMap::new(),
+            object_sampler,
+            object_blank,
             pipeline,
             globals_buf,
             globals_bind,
@@ -995,7 +1165,8 @@ impl BoxRenderer {
     /// 箱を、画面とは別の画像に描いて、RGBA（アルファは乗算なし）で読み戻す。画像や動画に書き出すとき用。
     /// `background` のアルファを 0 にすると、背景は透明になる。
     #[allow(clippy::too_many_arguments)]
-    pub fn capture(&mut self, rs: &egui_wgpu::RenderState, size: [u32; 2], vertices: &[Vertex], view_proj: Mat4, look: &Look, holes: [[f32; 4]; 2], background: [f32; 4]) -> Result<Vec<u8>, String> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn capture(&mut self, rs: &egui_wgpu::RenderState, size: [u32; 2], vertices: &[Vertex], extras: &[Extra], view_proj: Mat4, look: &Look, holes: [[f32; 4]; 2], background: [f32; 4]) -> Result<Vec<u8>, String> {
         let max = rs.device.limits().max_texture_dimension_2d;
         if size[0] < 2 || size[1] < 2 || size[0] > max || size[1] > max {
             return Err(t!("This PC cannot draw a {} x {} px image (up to {max} px)", size[0], size[1]));
@@ -1015,6 +1186,28 @@ impl BoxRenderer {
         // 1 行の長さは 256 バイトの倍数にそろえる（wgpu の決まり）。
         let row = (size[0] * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let readback = device.create_buffer(&wgpu::BufferDescriptor { label: Some("capture readback"), size: (row * size[1]) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+        // 物の絵を用意する（はじめての絵だけ送る。使わなくなった絵は、多くなったら捨てる）。
+        if self.object_binds.len() > 64 {
+            self.object_binds.retain(|key, _| extras.iter().any(|e| e.key == *key));
+        }
+        for extra in extras {
+            if !self.object_binds.contains_key(&extra.key) {
+                let (w, h, rgba) = extra.image;
+                let view = Self::upload(rs, w.max(1), h.max(1), rgba);
+                let blank = &self.object_blank;
+                let bind = Self::art_bind_group(rs, &self.art_layout, &self.object_sampler, &[&view, blank, blank, blank, blank, blank]);
+                self.object_binds.insert(extra.key, bind);
+            }
+        }
+        let extra_bufs: Vec<(wgpu::Buffer, u32, u64)> = extras
+            .iter()
+            .filter(|e| !e.vertices.is_empty())
+            .map(|e| {
+                let buf = vertex_buffer(device, e.vertices.len());
+                rs.queue.write_buffer(&buf, 0, bytemuck::cast_slice(e.vertices));
+                (buf, e.vertices.len() as u32, e.key)
+            })
+            .collect();
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("capture") });
         {
             let (msaa_view, depth_view, resolve_view) = (view(&msaa), view(&depth), view(&resolve));
@@ -1042,6 +1235,12 @@ impl BoxRenderer {
             pass.set_bind_group(2, &self.env_bind, &[]);
             pass.set_vertex_buffer(0, self.vertex_buf.slice(..std::mem::size_of_val(vertices) as u64));
             pass.draw(0..vertices.len() as u32, 0..1);
+            for (buf, count, key) in &extra_bufs {
+                let Some(bind) = self.object_binds.get(key) else { continue };
+                pass.set_bind_group(1, bind, &[]);
+                pass.set_vertex_buffer(0, buf.slice(..));
+                pass.draw(0..*count, 0..1);
+            }
         }
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo { texture: &resolve, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },

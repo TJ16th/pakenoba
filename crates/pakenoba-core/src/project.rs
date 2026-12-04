@@ -847,6 +847,8 @@ pub struct Project {
     pub series: Option<crate::series::SeriesLink>,
     /// 表示の文字の大きさの決まり（表示の検査）。
     pub info_rule: crate::info::SizeRule,
+    /// 書き出す絵と動画の場面（箱を置く場所と、いっしょに置く 3D の物）。
+    pub scene: crate::scene::Scene,
 }
 
 /// バリエーション 1 つ。共通の柄に、レイヤーごとの上書きを重ねる。
@@ -1034,6 +1036,131 @@ struct Manifest {
     /// `info_rule = "custom"` のときの下限（ポイント）。
     #[serde(default, skip_serializing_if = "is_zero_f64")]
     info_rule_pt: f64,
+    /// 書き出す絵と動画の場面（何もなければ書かない）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scene: Option<SceneEntry>,
+}
+
+/// 場面（ファイルでの形）。材質は `scene::Material::key`。
+#[derive(Serialize, Deserialize)]
+struct SceneEntry {
+    /// `none`、`shelf`、`table`。
+    backdrop: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    board: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    back: String,
+    /// 値札の帯（`none` なら付けない）。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    rail: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    upper: Option<bool>,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    across: u32,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    deep: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    top: String,
+    /// 奥の壁（`none` なら壁なし）。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    wall: String,
+    #[serde(rename = "object", default, skip_serializing_if = "Vec::is_empty")]
+    objects: Vec<SceneObjectEntry>,
+}
+
+/// 場面に置く物（ファイルでの形）。
+#[derive(Serialize, Deserialize)]
+struct SceneObjectEntry {
+    name: String,
+    /// 案件のファイルの中での名前。
+    file: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    imported: String,
+    at: [f64; 3],
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    turn: f64,
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    tilt: f64,
+    size: f64,
+    #[serde(default, skip_serializing_if = "is_false")]
+    hidden: bool,
+}
+
+impl SceneEntry {
+    fn of(scene: &crate::scene::Scene) -> Option<SceneEntry> {
+        use crate::scene::Backdrop;
+        if scene.is_empty() {
+            return None;
+        }
+        let mut entry = SceneEntry { backdrop: scene.backdrop.key().to_owned(), board: String::new(), back: String::new(), rail: String::new(), upper: None, across: 0, deep: 0, top: String::new(), wall: String::new(), objects: Vec::new() };
+        match scene.backdrop {
+            Backdrop::None => {}
+            Backdrop::Shelf(s) => {
+                entry.board = s.board.key().to_owned();
+                entry.back = s.back.key().to_owned();
+                entry.rail = s.rail.map_or("none", |m| m.key()).to_owned();
+                entry.upper = Some(s.upper);
+                (entry.across, entry.deep) = (s.across as u32, s.deep as u32);
+            }
+            Backdrop::Table(t) => {
+                entry.top = t.top.key().to_owned();
+                entry.wall = t.wall.map_or("none", |m| m.key()).to_owned();
+            }
+        }
+        entry.objects = scene
+            .objects
+            .iter()
+            .map(|o| SceneObjectEntry { name: o.file.name.clone(), file: o.file.file(), imported: o.file.imported.clone(), at: o.at.map(tidy), turn: tidy(o.turn), tilt: tidy(o.tilt), size: tidy(o.size), hidden: o.hidden })
+            .collect();
+        Some(entry)
+    }
+
+    /// 場面にする。物のファイルは `load` で読む（読めない物は外して、`problems` に書く）。
+    fn scene(&self, mut load: impl FnMut(&str) -> Result<(String, Arc<Vec<u8>>), String>, problems: &mut Vec<String>) -> crate::scene::Scene {
+        use crate::scene::{Backdrop, Material, Shelf, Table};
+        let mat = |key: &str, default: Material| if key.is_empty() { default } else { Material::from_key(key).unwrap_or(default) };
+        let opt = |key: &str, default: Option<Material>| match key {
+            "" => default,
+            "none" => None,
+            key => Material::from_key(key).or(default),
+        };
+        let backdrop = match self.backdrop.as_str() {
+            "shelf" => {
+                let d = Shelf::default();
+                Backdrop::Shelf(Shelf {
+                    board: mat(&self.board, d.board),
+                    back: mat(&self.back, d.back),
+                    rail: opt(&self.rail, d.rail),
+                    upper: self.upper.unwrap_or(d.upper),
+                    across: if self.across == 0 { d.across } else { (self.across as usize).clamp(1, 9) },
+                    deep: if self.deep == 0 { d.deep } else { (self.deep as usize).clamp(1, 4) },
+                })
+            }
+            "table" => {
+                let d = Table::default();
+                Backdrop::Table(Table { top: mat(&self.top, d.top), wall: opt(&self.wall, d.wall) })
+            }
+            "none" => Backdrop::None,
+            other => {
+                problems.push(t!("The scene \"{other}\" is not known to this version, so the box stands alone"));
+                Backdrop::None
+            }
+        };
+        let mut objects = Vec::new();
+        for entry in &self.objects {
+            match load(&entry.file) {
+                Ok((id, bytes)) => {
+                    let file = Asset { name: entry.name.clone(), imported: entry.imported.clone(), size: [0.0, 0.0], label: None, tags: Vec::new(), id, bytes };
+                    let size = (entry.size as f32).clamp(*crate::scene::OBJECT_SIZE.start(), *crate::scene::OBJECT_SIZE.end());
+                    let at = entry.at.map(|v| if v.is_finite() { (v as f32).clamp(-100_000.0, 100_000.0) } else { 0.0 });
+                    let angle = |v: f64| if v.is_finite() { (v as f32).rem_euclid(360.0) } else { 0.0 };
+                    objects.push(crate::scene::Object { file, at, turn: angle(entry.turn), tilt: angle(entry.tilt), size, hidden: entry.hidden });
+                }
+                Err(why) => problems.push(t!("The 3D object \"{}\" could not be read, so it was removed from the scene ({why})", entry.name)),
+            }
+        }
+        crate::scene::Scene { backdrop, objects }
+    }
 }
 
 /// 入っているシリーズ（ファイルでの形）。
@@ -1969,6 +2096,7 @@ impl Project {
                 crate::info::SizeRule::Custom(pt) => tidy(pt),
                 _ => 0.0,
             },
+            scene: SceneEntry::of(&self.scene),
         }
     }
 
@@ -2009,7 +2137,7 @@ impl Project {
         let text = toml::to_string(&self.manifest(&tpl)).map_err(|e| Error::Broken(t!("Could not make the settings text: {e}")))?;
         zip.start_file(manifest, SimpleFileOptions::default().compression_method(CompressionMethod::Deflated)).map_err(zip_error)?;
         zip.write_all(text.as_bytes())?;
-        for asset in self.assets.iter().chain(&self.base).chain(&self.back_base) {
+        for asset in self.assets.iter().chain(&self.base).chain(&self.back_base).chain(self.scene.objects.iter().map(|o| &o.file)) {
             let file = asset.file();
             if written.contains(&file) {
                 continue;
@@ -2461,6 +2589,11 @@ fn from_v1<R: Read + Seek>(table: toml::Table, zip: &mut ZipArchive<R>) -> Resul
     };
     let base = base_of(&manifest.base, t!("Dieline artwork"));
     let back_base = base_of(&manifest.back_base, t!("Dieline artwork for the back of the sheet"));
+    // 場面と、そこに置く物。
+    let scene = match &manifest.scene {
+        Some(entry) => entry.scene(|file| load(zip, file, [0.0, 0.0]), &mut problems),
+        None => crate::scene::Scene::default(),
+    };
 
     // 柄。
     let mut decals = Vec::new();
@@ -2624,7 +2757,7 @@ fn from_v1<R: Read + Seek>(table: toml::Table, zip: &mut ZipArchive<R>) -> Resul
         problems.push(t!("The text size rule \"{}\" is not known to this version, so text size is not checked", manifest.info_rule));
         crate::info::SizeRule::Off
     });
-    Ok(Opened { project: Project { shape, material, finishes, assets, decals, base, back_base, log: Vec::new(), versions: Vec::new(), variants, variant, info, series, info_rule }, problems })
+    Ok(Opened { project: Project { shape, material, finishes, assets, decals, base, back_base, log: Vec::new(), versions: Vec::new(), variants, variant, info, series, info_rule, scene }, problems })
 }
 
 /// グループの入れ子とクリッピングマスクの決まりに合うように、印を直す（読むとき、並べ替えたあと）。
@@ -2746,6 +2879,15 @@ mod tests {
 
     /// 型ごとに、すべてのパネルへ柄を置いた案件。
     /// 見本の案件のバリエーション（レイヤー 1〜3 を上書きする）。
+    fn sample_scene() -> crate::scene::Scene {
+        use crate::scene::*;
+        let file = Asset::new("カメラ.glb", fake_file(9, 300), [0.0, 0.0], "2026-12-04T10:00:00Z");
+        Scene {
+            backdrop: Backdrop::Shelf(Shelf { board: Material::Walnut, back: Material::Concrete, rail: None, upper: false, across: 5, deep: 1 }),
+            objects: vec![Object { file, at: [0.0, 0.0, 80.0], turn: 15.0, tilt: 270.0, size: 120.0, hidden: false }],
+        }
+    }
+
     fn sample_info() -> InfoData {
         let mut info = InfoData::default();
         info.add_preset(crate::info::InfoPreset::ApplianceJapan);
@@ -2881,7 +3023,7 @@ mod tests {
             LogEntry { time: "2026-11-24T12:00:00+09:00".to_owned(), actor: "person".to_owned(), command: "layer.blend.set".to_owned(), args: serde_json::json!({ "ids": [1, 2], "blend": "multiply" }) },
             LogEntry { time: "2026-11-24T12:01:00+09:00".to_owned(), actor: "agent:claude".to_owned(), command: "layer.visible".to_owned(), args: serde_json::Value::Null },
         ];
-        Project { shape, material: Material { paper: Paper::Kraft, coat: Coat::GlossPp }, finishes: sample_finishes(), assets, decals, base, back_base, log, versions: Vec::new(), variants: sample_variants(), variant: Some(2), info: sample_info(), series: Some(SeriesLink { path: "../シリーズ/スピーカー.pknbs".to_owned(), name: "スピーカー".to_owned(), updated: "2026-11-28T14:00:00+09:00".to_owned(), info: sample_info() }), info_rule: crate::info::SizeRule::Custom(7.0) }
+        Project { shape, material: Material { paper: Paper::Kraft, coat: Coat::GlossPp }, finishes: sample_finishes(), assets, decals, base, back_base, log, versions: Vec::new(), variants: sample_variants(), variant: Some(2), info: sample_info(), series: Some(SeriesLink { path: "../シリーズ/スピーカー.pknbs".to_owned(), name: "スピーカー".to_owned(), updated: "2026-11-28T14:00:00+09:00".to_owned(), info: sample_info() }), info_rule: crate::info::SizeRule::Custom(7.0), scene: sample_scene() }
     }
 
     fn bytes_of(project: &Project) -> Vec<u8> {
@@ -2992,7 +3134,7 @@ mod tests {
 
     #[test]
     fn 柄も素材もない案件を_保存して開ける() {
-        let project = Project { shape: shape(Kind::TuckBox), material: Material::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None, info: InfoData::default(), series: None, info_rule: Default::default() };
+        let project = Project { shape: shape(Kind::TuckBox), material: Material::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None, info: InfoData::default(), series: None, info_rule: Default::default(), scene: Default::default() };
         let opened = reopen(&project);
         assert!(opened.problems.is_empty());
         assert_eq!(opened.project, project);
@@ -3044,8 +3186,8 @@ mod tests {
         assert_eq!(project.assets[0].id(), project.assets[3].id());
         let bytes = bytes_of(&project);
         let zip = ZipArchive::new(Cursor::new(&bytes)).unwrap();
-        // 設定のテキストと、中身の違う素材 3 つと、展開図の絵（マスクと操作の記録のファイルは数えない）。
-        assert_eq!(zip.file_names().filter(|n| { let n = n.as_ref().unwrap(); !n.starts_with("masks/") && !n.starts_with("history/") }).count(), 5);
+        // 設定のテキストと、中身の違う素材 3 つと、展開図の絵と、場面の物（マスクと操作の記録のファイルは数えない）。
+        assert_eq!(zip.file_names().filter(|n| { let n = n.as_ref().unwrap(); !n.starts_with("masks/") && !n.starts_with("history/") }).count(), 6);
         let opened = Project::read(Cursor::new(bytes)).unwrap();
         assert!(opened.problems.is_empty());
         assert_eq!(opened.project, project);
@@ -3244,10 +3386,13 @@ mod tests {
         // 素材と同じ中身の絵は、ファイルの中に 1 つだけ入り、開くと両方に戻る。
         let project = sample(Kind::Gable);
         let bytes = bytes_of(&project);
-        assert_eq!(ZipArchive::new(Cursor::new(&bytes)).unwrap().file_names().filter(|n| { let n = n.as_ref().unwrap(); !n.starts_with("masks/") && !n.starts_with("history/") }).count(), 4);
+        // 設定のテキストと、素材 2 つと、展開図の絵と、場面の物。
+        assert_eq!(ZipArchive::new(Cursor::new(&bytes)).unwrap().file_names().filter(|n| { let n = n.as_ref().unwrap(); !n.starts_with("masks/") && !n.starts_with("history/") }).count(), 5);
         let opened = Project::read(Cursor::new(bytes)).unwrap();
         assert!(opened.problems.is_empty());
         assert_eq!(opened.project.base, project.base);
+        // 場面も、物のファイルもそのまま戻る。
+        assert_eq!(opened.project.scene, project.scene);
         assert!(Arc::ptr_eq(opened.project.base.as_ref().unwrap().bytes(), opened.project.assets[1].bytes()));
 
         // 絵のファイルが欠けていたら、絵だけを外して開く。柄と素材は残る。
@@ -3351,7 +3496,7 @@ mod tests {
         big.save(&path).unwrap();
         assert_eq!(Project::open(&path).unwrap().project, big);
         // 小さい案件で上書きしても、前の中身が後ろに残らない。
-        let small = Project { shape: shape(Kind::TuckBox), material: Material::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None, info: InfoData::default(), series: None, info_rule: Default::default() };
+        let small = Project { shape: shape(Kind::TuckBox), material: Material::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None, info: InfoData::default(), series: None, info_rule: Default::default(), scene: Default::default() };
         small.save(&path).unwrap();
         assert_eq!(Project::open(&path).unwrap().project, small);
         assert_eq!(fs::read(&path).unwrap(), bytes_of(&small));
@@ -3429,6 +3574,7 @@ mod tests {
             info: InfoData::default(),
             series: None,
             info_rule: Default::default(),
+            scene: Default::default(),
         }
     }
 

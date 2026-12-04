@@ -45,7 +45,9 @@ pub(crate) mod adjust;
 mod vectorize;
 mod model3d;
 mod mp4;
+mod objects;
 mod scene;
+mod scene_ui;
 mod menus;
 mod peek;
 mod splash;
@@ -519,6 +521,8 @@ struct Snapshot {
     /// 表示データ。
     info: pakenoba_core::info::InfoData,
     series: Option<series::SeriesState>,
+    /// 書き出す絵と動画の場面。
+    scene: pakenoba_core::scene::Scene,
 }
 
 struct App {
@@ -770,6 +774,8 @@ struct App {
     new_variant: Option<variants::NewVariant>,
     /// 表示の文字の大きさの決まり（表示の検査。案件に保存する）。
     info_rule: pakenoba_core::info::SizeRule,
+    /// 書き出す絵と動画の場面（箱を置く場所と、いっしょに置く 3D の物）。案件といっしょに保存する。
+    scene: pakenoba_core::scene::Scene,
     /// 表示データ（製品の情報。いま選んでいるバリエーションの値を当てたもの）。案件の段の値だけで、シリーズの値は `series` に。
     info: pakenoba_core::info::InfoData,
     /// 入っているシリーズ。
@@ -964,6 +970,7 @@ impl App {
             variants: variants::Variants::default(),
             new_variant: None,
             info_rule: Default::default(),
+            scene: Default::default(),
             info: Default::default(),
             series: None,
             series_move: Vec::new(),
@@ -1047,7 +1054,7 @@ impl App {
 
     /// いまの、柄の状態。
     fn snapshot(&self) -> Snapshot {
-        Snapshot { decals: self.decals.clone(), finishes: self.finishes.clone(), selected: self.selected, extra: self.extra.clone(), dims: self.dims, library: self.library(), bases: self.bases.clone(), variants: self.variants.clone(), info: self.info.clone(), series: self.series.clone() }
+        Snapshot { decals: self.decals.clone(), finishes: self.finishes.clone(), selected: self.selected, extra: self.extra.clone(), dims: self.dims, library: self.library(), bases: self.bases.clone(), variants: self.variants.clone(), info: self.info.clone(), series: self.series.clone(), scene: self.scene.clone() }
     }
 
     /// これから柄を変える。変える前の状態を、元に戻せるように覚える。
@@ -1081,6 +1088,7 @@ impl App {
         self.decals = state.decals;
         self.variants = state.variants;
         self.info = state.info;
+        self.scene = state.scene;
         // シリーズの表示データは、シリーズのファイルが正（元に戻しても、ファイルに書いた値は戻らない）。次に見に行ったときに読み直す。
         self.series = state.series.map(|mut s| {
             (s.seen, s.checked) = (None, None);

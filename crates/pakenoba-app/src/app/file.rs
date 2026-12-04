@@ -182,7 +182,7 @@ impl App {
                 Ok(Placement { decal: placed.decal, back: placed.back, source, layer: placed.layer.clone() })
             })
             .collect::<Result<Vec<_>, String>>()?;
-        Ok(Project { shape: self.dims.shape(), material: self.material, finishes, assets, decals, base: self.bases[0].as_ref().map(|b| b.file.clone()), back_base: self.bases[1].as_ref().map(|b| b.file.clone()), log: self.log.clone(), versions: self.versions.clone(), variants, variant: self.variants.active, info, series: self.series.as_ref().map(|s| s.link.clone()), info_rule: self.info_rule })
+        Ok(Project { shape: self.dims.shape(), material: self.material, finishes, assets, decals, base: self.bases[0].as_ref().map(|b| b.file.clone()), back_base: self.bases[1].as_ref().map(|b| b.file.clone()), log: self.log.clone(), versions: self.versions.clone(), variants, variant: self.variants.active, info, series: self.series.as_ref().map(|s| s.link.clone()), info_rule: self.info_rule, scene: self.scene.clone() })
     }
 
     /// 状態の印。案件のファイルに入るもの（型、寸法、柄、素材、展開図の絵）から作る。
@@ -237,6 +237,11 @@ impl App {
         (self.info_rule.key(), if let pakenoba_core::info::SizeRule::Custom(pt) = self.info_rule { pt.to_bits() } else { 0 }).hash(&mut hasher);
         for f in &self.info.fields {
             (&f.key, &f.label, &f.value, f.kind.name(), f.required).hash(&mut hasher);
+        }
+        // 場面（置く場所と物）。
+        format!("{:?}", self.scene.backdrop).hash(&mut hasher);
+        for o in &self.scene.objects {
+            (o.file.id(), o.at.map(f32::to_bits), o.turn.to_bits(), o.tilt.to_bits(), o.size.to_bits(), o.hidden).hash(&mut hasher);
         }
         // 版を残した、消した、も保存していない変更に数える（版は案件のファイルに入るため）。
         for version in &self.versions {
@@ -373,6 +378,7 @@ impl App {
             .collect();
         self.info = project.info;
         self.info_rule = project.info_rule;
+        self.scene = project.scene;
         self.series = project.series.map(super::series::SeriesState::from_link);
         self.series_move.clear();
         self.variants_from_file(list, project.variant);
@@ -595,7 +601,7 @@ impl App {
     /// 起動したときと同じ、まっさらな案件にする（差し込み箱、柄も素材もなし）。型を選ぶところから始める。
     pub(super) fn new_now(&mut self) {
         let shape = Dims::for_shape(0, self.dims.t).shape();
-        self.apply_project(Project { shape, material: Default::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None, info: Default::default(), series: None, info_rule: Default::default() });
+        self.apply_project(Project { shape, material: Default::default(), finishes: Vec::new(), assets: Vec::new(), decals: Vec::new(), base: None, back_base: None, log: Vec::new(), versions: Vec::new(), variants: Vec::new(), variant: None, info: Default::default(), series: None, info_rule: Default::default(), scene: Default::default() });
         self.file.path = None;
         // タブで並ぶので、2 つ目からは番号を付ける（「名前なし 2」）。
         let n = self.tabs.next_untitled();

@@ -277,7 +277,6 @@
 	Dieline (PSD)	型紙（PSD）
 	16:9 image (for slides)	16:9 の画像（スライド用）
 	Box-opening video	箱開け動画
-	Store shelf picture	店の棚に並べた絵
 	Full-size dieline (printed on A4 or A3 sheets)	実寸の型紙（A4 や A3 に分けて印刷）
 	3840 x 2160 (4K)	3840 x 2160（4K）
 	Light gray	明るい灰色
@@ -2030,13 +2029,11 @@ blend	Color	カラー
 	There is no trace preset named {name}. Use one of: {}	「{name}」というトレースのプリセットはありません。次のどれかを使ってください: {}
 	An animation at 20 frames per second that plays anywhere, even where video does not. Up to 256 colors, so gradients can band	20 コマ/秒のアニメーション。動画が再生できない所でも動きます。色は 256 色までなので、なめらかな濃淡に段が出ることがあります
 	Artwork detail	絵の細かさ
-	Copies of the box stand closed beside and behind it on a shelf; the front middle one opens	同じ箱を、閉じたまま横と奥に並べて棚に置きます。開くのは、手前の真ん中の箱です
 	Format	形式
 	H.264 video at 30 frames per second. Smooth colors and a small file; plays in PowerPoint, Keynote, browsers and social media	30 コマ/秒の H.264 の動画。色がなめらかで、ファイルが小さく、PowerPoint、Keynote、ブラウザー、SNS で再生できます
 	MP4	MP4
 	MP4 can be saved only on Windows. Save a GIF instead.	MP4 は Windows でだけ保存できます。GIF で保存してください。
 	MP4 video	MP4 動画
-	On a store shelf	店の棚に並べる
 	Rows back	奥へ
 	Saves the closed box opening as a video you can put on a slide. It starts from the current angle. The size is set so the fully open box fits.	閉じた箱が開く動きを、動画で保存します。スライドに貼れます。向きは、いま見えている向きから始めます。大きさは、開けきった箱が収まるように合わせます。
 	Shows the picture on screen, the same as it will be saved. Turn the box to change the angle	保存する絵と同じものを画面に出します。箱を回すと、向きを変えられます
@@ -2044,6 +2041,59 @@ blend	Color	カラー
 	The outside and inside artwork are each about {px} pixels on the long side. Higher is sharper in close-ups and renders, but the file is bigger.	表と裏の絵は、それぞれ長いほうが約 {px} 画素です。高いほど寄ったときやレンダリングでくっきりしますが、ファイルは大きくなります。
 	Screen (100 dpi)	画面と同じ（100 dpi）
 	MP4 / GIF	MP4 / GIF
-	Saves a 16:9 image (PNG) of the box on a store shelf, with copies standing beside and behind it. The shelf faces the side you look from; set the angle and size on the box in the middle.	店の棚に、同じ箱を横と奥に並べた 16:9 の画像（PNG）を保存します。棚は、見ている側を手前にして置きます。向きと大きさは、真ん中の箱で決めます。
-	The box in the middle shows only your box. Press Preview to see the shelf as it will be saved.	真ん中には箱だけが出ます。保存される棚の絵は「プレビュー」で確かめられます。
-	PNG · copies of the box on a shelf	PNG・箱を棚に並べる
+	 mm	 mm
+	3D objects	3D の物
+	3D objects (GLB, glTF, OBJ)	3D の物（GLB、glTF、OBJ）
+	Across	横
+	Add a 3D object…	3D の物を足す…
+	Added {} to the scene	{} を場面に置きました
+	Choose a 3D object	3D の物を選ぶ
+	Copies of the box on a store shelf	店の棚に、同じ箱を並べます
+	Could not read the OBJ: {e}	OBJ を読めませんでした: {e}
+	Could not read the glTF buffer {uri}	glTF のデータ {uri} を読めませんでした
+	Could not read the glTF: {e}	glTF を読めませんでした: {e}
+	For objects made with Z as up (from CAD and some 3D apps): stands them up	Z を上にして作られた物（CAD や一部の 3D アプリから）を、起こして立てます
+	Forward	手前
+	GLB, glTF or OBJ. It is kept inside the project file	GLB、glTF、OBJ。案件のファイルの中に持ちます
+	Height of the bottom above where the box stands	物の底の、箱を置いた面からの高さ
+	In the scene	場面の中で
+	Length of the longest side	いちばん長い辺の長さ
+	None	なし
+	Nothing	なし
+	One box on a table, with a wall behind	テーブルに箱を 1 つ置き、奥に壁を立てます
+	Only the background color	背景の色だけ
+	Place	置く場所
+	Price rail	値札の帯
+	Remove from the scene	場面から外す
+	Saves a 16:9 image (PNG) of the box in a scene: on a store shelf with copies beside and behind it, or on a table, with 3D objects such as the product itself. The scene faces the front of the box; set the angle and size on the box in the middle.	箱を場面に置いた 16:9 の画像（PNG）を保存します。店の棚に同じ箱を横と奥に並べたり、テーブルに置いたりでき、中身の製品などの 3D の物もいっしょに置けます。場面は箱の正面を手前にします。向きと大きさは、真ん中の箱で決めます。
+	Shelf	棚
+	Shelf above	上の段の棚板
+	Shelf board	棚板
+	Show in the picture	絵に入れる
+	Stand up	起こす
+	Table	テーブル
+	Table top	天板
+	The 3D file has no triangles	3D のファイルに、三角形がありません
+	The 3D object "{}" could not be read, so it was removed from the scene ({why})	3D の物「{}」を読めなかったので、場面から外しました（{why}）
+	The GLB has no binary data	GLB に、中身のデータがありません
+	The preview shows the picture as it will be saved; turn the box to change the angle. The scene is saved with the project.	プレビューは、保存する絵と同じです。箱を回すと向きが変わります。場面は案件といっしょに保存されます。
+	The scene "{other}" is not known to this version, so the box stands alone	場面「{other}」はこの版では分からないので、箱だけにしました
+	To the right of the box (minus is left)	箱から右へ（マイナスで左）
+	Toward the front from the middle of the box (minus is behind)	箱の真ん中から手前へ（マイナスで奥）
+	Up	上
+	Uses the scene set in Scene picture (shelf or table, and 3D objects). The box in the middle opens	「場面の絵」で決めた場面（棚かテーブルと、3D の物）の中で描きます。真ん中の箱が開きます
+	Wall	壁
+	Z up	Z が上
+	Light wood (oak)	明るい木（オーク）
+	Dark wood (walnut)	濃い木（ウォルナット）
+	Black (matte)	黒（つや消し）
+	Metal (brushed)	金属（ヘアライン）
+	White marble	白い大理石
+	Black stone	黒い石
+	Linen cloth	生成りの布
+	Dark gray	濃い灰色
+	Concrete	コンクリート
+	Red (lacquer)	赤（塗り）
+	Scene picture	場面の絵
+	PNG · on a shelf or table, with 3D objects	PNG・棚やテーブルに、3D の物と
+	Scene picture (shelf, table, 3D objects)	場面の絵（棚、テーブル、3D の物）

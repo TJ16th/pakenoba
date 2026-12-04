@@ -1,33 +1,17 @@
-//! 書き出す絵と動画の場面: 店の棚に、同じ箱を並べる。
+//! 書き出す絵と動画の場面: 店の棚に同じ箱を並べる、テーブルの上に置く。いっしょに置く 3D の物は `objects` で。
 //!
 //! 箱の形（三角形）をそのまま写して横と奥に並べ、その下に棚板、奥に背板、上に次の段の棚板、手前に値札の帯を置く。
-//! 棚は、箱と同じ描き方（同じ照明と景色の映り込み）で描く。三角形の種類（`Vertex::kind`）を 3 から上にして、
-//! 色は描く側（シェーダー）で決める。UV の x には、影の濃さ（1 で影なし）を入れる。y は面の外（5）にして、
-//! 抜き穴の判定にかからないようにする。
-//! 棚の手前は、箱の正面が向いている横の軸（いちばん近いもの）にする。正面が分からなければ、視点の向きから決める。
+//! テーブルは、箱を 1 つ天板に載せ、奥に壁を立てる。
+//! 場面は、箱と同じ描き方（同じ照明と景色の映り込み）で描く。三角形の種類（`Vertex::kind`）を 10 + 材質の番号にして、
+//! 色と模様は描く側（シェーダー）で決める。UV の x には影の濃さ（1 で影なし）、y には木目の向き（1 で奥行きの軸）を入れる。
+//! 場面の手前は、箱の正面が向いている横の軸（いちばん近いもの）にする。正面が分からなければ、視点の向きから決める。
 
+use pakenoba_core::scene::{Backdrop, Material, Shelf, Table};
 use pakenoba_core::template::Vertex;
 
-/// 棚板（白い化粧板）。
-pub(super) const KIND_BOARD: f32 = 3.0;
-/// 背板（明るい灰色）。
-pub(super) const KIND_BACK: f32 = 4.0;
-/// 値札の帯（濃い灰色）。
-pub(super) const KIND_RAIL: f32 = 5.0;
-
-/// 棚の設定。
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Shelf {
-    /// 横に並べる数（奇数にすると、真ん中が元の箱）。
-    pub across: usize,
-    /// 奥へ並べる数。
-    pub deep: usize,
-}
-
-impl Default for Shelf {
-    fn default() -> Self {
-        Shelf { across: 3, deep: 2 }
-    }
+/// 材質の、三角形の種類。
+pub(super) fn kind_of(m: Material) -> f32 {
+    10.0 + m.id() as f32
 }
 
 /// 箱どうしのすき間（mm）。
@@ -105,14 +89,21 @@ fn at(origin: [f32; 3], front: [f32; 3], side: [f32; 3], f: f32, s: f32, y: f32)
 }
 
 /// 四角を 2 つの三角形で足す（`shade` は 4 つの角の影の濃さ）。
-fn quad(out: &mut Vec<Vertex>, p: [[f32; 3]; 4], normal: [f32; 3], kind: f32, shade: [f32; 4]) {
+fn quad(out: &mut Vec<Vertex>, p: [[f32; 3]; 4], normal: [f32; 3], paint: Paint, shade: [f32; 4]) {
     for i in [0, 1, 2, 0, 2, 3] {
-        out.push(Vertex { pos: p[i], normal, uv: [shade[i], 5.0], kind });
+        out.push(Vertex { pos: p[i], normal, uv: [shade[i], paint.along], kind: paint.kind });
     }
 }
 
+/// 三角形の種類と、木目の向き（1 で奥行きの軸）。
+#[derive(Clone, Copy)]
+pub(super) struct Paint {
+    kind: f32,
+    along: f32,
+}
+
 /// 直方体（手前・横の向きで見た、手前・横・上の範囲）を、6 つの面で足す。
-fn cuboid(out: &mut Vec<Vertex>, (front, side): ([f32; 3], [f32; 3]), f: [f32; 2], s: [f32; 2], y: [f32; 2], kind: f32) {
+fn cuboid(out: &mut Vec<Vertex>, (front, side): ([f32; 3], [f32; 3]), f: [f32; 2], s: [f32; 2], y: [f32; 2], kind: Paint) {
     let p = |a: usize, b: usize, c: usize| at([0.0; 3], front, side, f[a], s[b], y[c]);
     let up = [0.0, 1.0, 0.0];
     let one = [1.0; 4];
@@ -124,12 +115,99 @@ fn cuboid(out: &mut Vec<Vertex>, (front, side): ([f32; 3], [f32; 3]), f: [f32; 2
     quad(out, [p(1, 0, 0), p(1, 0, 1), p(0, 0, 1), p(0, 0, 0)], scale(side, -1.0), kind, one);
 }
 
-/// 棚の場面。`main` は真ん中の手前に置く箱（開けているかもしれない）、`closed` はほかの場所に置く閉じた箱。
-/// `toward` は棚の手前にしたい向き（箱の正面の向き。横の成分だけを使う）。
-/// 返すのは、描く三角形のすべてと、視点を合わせるための三角形（並べた箱だけ）。
-pub(super) fn shelf(main: &[Vertex], closed: &[Vertex], toward: [f32; 3], shelf: Shelf) -> (Vec<Vertex>, Vec<Vertex>) {
+/// 場面の向き: 手前と横の向き、真ん中の箱の足元の真ん中（物を置く場所の元）。
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Frame {
+    pub front: [f32; 3],
+    pub side: [f32; 3],
+    pub origin: [f32; 3],
+}
+
+impl Frame {
+    /// 手前・横・上の量で表した場所を、元の座標に。
+    pub(super) fn point(&self, f: f32, s: f32, y: f32) -> [f32; 3] {
+        add(self.origin, at([0.0; 3], self.front, self.side, f, s, y))
+    }
+}
+
+/// 閉じた箱と、手前にしたい向きから、場面の向き。
+pub(super) fn frame_of(closed: &[Vertex], toward: [f32; 3]) -> Frame {
     let (lo, hi) = bounds(closed);
     let (front, side) = axes_toward(toward[0], toward[2]);
+    Frame { front, side, origin: [(lo[0] + hi[0]) / 2.0, lo[1], (lo[2] + hi[2]) / 2.0] }
+}
+
+/// 影を落とすものの足元（手前・横の真ん中と、半分の奥行き・幅）。
+#[derive(Clone, Copy, Debug)]
+struct Foot {
+    f: f32,
+    s: f32,
+    half_f: f32,
+    half_s: f32,
+    dark: f32,
+}
+
+/// 足元の近くを、やわらかく暗くする影の濃さ（1 で影なし）。
+fn shade_at(feet: &[Foot], f: f32, s: f32) -> f32 {
+    let mut light = 1.0;
+    for foot in feet {
+        let df = ((f - foot.f).abs() - foot.half_f).max(0.0);
+        let ds = ((s - foot.s).abs() - foot.half_s).max(0.0);
+        let d = (df * df + ds * ds).sqrt();
+        light *= 1.0 - foot.dark * (-d / SHADOW_SOFT).exp();
+    }
+    light
+}
+
+/// 影の付く上の面を、細かい四角に分けて足す（四角は多くても 2 万ほど）。
+#[allow(clippy::too_many_arguments)]
+fn shaded_top(out: &mut Vec<Vertex>, axes: ([f32; 3], [f32; 3]), f_span: [f32; 2], s_span: [f32; 2], y: f32, paint: Paint, feet: &[Foot]) {
+    let (front, side) = axes;
+    let area = (f_span[1] - f_span[0]) * (s_span[1] - s_span[0]);
+    let cell = (area / 20_000.0).sqrt().max(8.0);
+    let (nf, ns) = (((f_span[1] - f_span[0]) / cell).ceil().max(1.0) as usize, ((s_span[1] - s_span[0]) / cell).ceil().max(1.0) as usize);
+    let shade = |f: f32, s: f32| shade_at(feet, f, s);
+    for a in 0..nf {
+        for b in 0..ns {
+            let fa = f_span[0] + (f_span[1] - f_span[0]) * a as f32 / nf as f32;
+            let fb = f_span[0] + (f_span[1] - f_span[0]) * (a + 1) as f32 / nf as f32;
+            let sa = s_span[0] + (s_span[1] - s_span[0]) * b as f32 / ns as f32;
+            let sb = s_span[0] + (s_span[1] - s_span[0]) * (b + 1) as f32 / ns as f32;
+            let p = |f: f32, s: f32| at([0.0; 3], front, side, f, s, y);
+            quad(out, [p(fb, sa), p(fb, sb), p(fa, sb), p(fa, sa)], [0.0, 1.0, 0.0], paint, [shade(fb, sa), shade(fb, sb), shade(fa, sb), shade(fa, sa)]);
+        }
+    }
+}
+
+/// 場面を組む。`main` は真ん中の手前に置く箱（開けているかもしれない）、`closed` はほかの場所に置く閉じた箱。
+/// `toward` は場面の手前にしたい向き（箱の正面の向き。横の成分だけを使う）。`others` は、いっしょに置く物の外接する箱（影を落とす）。
+/// 返すのは、描く三角形のすべてと、視点を合わせるための三角形（並べた箱だけ）。場面がなければ、箱だけ。
+pub(super) fn build(main: &[Vertex], closed: &[Vertex], toward: [f32; 3], backdrop: &Backdrop, others: &[([f32; 3], [f32; 3])]) -> (Vec<Vertex>, Vec<Vertex>) {
+    match backdrop {
+        Backdrop::None => (main.to_vec(), Vec::new()),
+        Backdrop::Shelf(shelf) => build_shelf(main, closed, toward, shelf, others),
+        Backdrop::Table(table) => build_table(main, closed, toward, table, others),
+    }
+}
+
+/// 物の外接する箱から、床（高さ `floor`）に近いものの足元。
+fn feet_of(others: &[([f32; 3], [f32; 3])], front: [f32; 3], side: [f32; 3], floor: f32) -> Vec<Foot> {
+    others
+        .iter()
+        .filter(|(lo, _)| lo[1] < floor + 6.0)
+        .map(|&(lo, hi)| {
+            let c = scale(add(lo, hi), 0.5);
+            let size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+            Foot { f: dot(c, front), s: dot(c, side), half_f: dot(size, front.map(f32::abs)) / 2.0, half_s: dot(size, side.map(f32::abs)) / 2.0, dark: SHADOW_DARK * 0.85 }
+        })
+        .collect()
+}
+
+fn build_shelf(main: &[Vertex], closed: &[Vertex], toward: [f32; 3], shelf: &Shelf, others: &[([f32; 3], [f32; 3])]) -> (Vec<Vertex>, Vec<Vertex>) {
+    let (lo, hi) = bounds(closed);
+    let (front, side) = axes_toward(toward[0], toward[2]);
+    let along = if side[2].abs() > 0.5 { 1.0 } else { 0.0 };
+    let paint = |m: Material| Paint { kind: kind_of(m), along };
     // 閉じた箱の、手前・横の大きさと、真ん中。
     let center = scale(add(lo, hi), 0.5);
     let size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
@@ -137,10 +215,10 @@ pub(super) fn shelf(main: &[Vertex], closed: &[Vertex], toward: [f32; 3], shelf:
     let width = dot(size, side.map(f32::abs));
     let height = size[1];
     let (across, deep) = (shelf.across.clamp(1, 9), shelf.deep.clamp(1, 4));
-    let mut all = Vec::with_capacity(main.len() + closed.len() * (across * deep) + 20_000);
+    let mut all = Vec::with_capacity(main.len() + closed.len() * (across * deep) + 130_000);
     let mut fit = Vec::new();
     // 並べる場所（真ん中の手前が 0 番）。箱の足元の高さは、閉じた箱の底。
-    let mut footprints = Vec::new();
+    let mut feet = Vec::new();
     for j in 0..deep {
         for i in 0..across {
             let s = (i as f32 - (across - 1) as f32 / 2.0) * (width + GAP);
@@ -154,48 +232,83 @@ pub(super) fn shelf(main: &[Vertex], closed: &[Vertex], toward: [f32; 3], shelf:
                 fit.push(Vertex { pos: add(v.pos, shift), ..*v });
             }
             let c = add(center, shift);
-            footprints.push((dot(c, front), dot(c, side)));
+            feet.push(Foot { f: dot(c, front), s: dot(c, side), half_f: depth / 2.0, half_s: width / 2.0, dark: SHADOW_DARK });
         }
     }
+    let floor = lo[1];
+    feet.extend(feet_of(others, front, side, floor));
     // 棚の広さ（手前・横の範囲。真ん中の箱の中心から測る）。
     let f0 = dot(center, front);
     let s0 = dot(center, side);
     let margin = width * 0.75 + 30.0;
     let s_span = [s0 - (across as f32 * (width + GAP)) / 2.0 - margin, s0 + (across as f32 * (width + GAP)) / 2.0 + margin];
-    let f_span = [f0 - (deep as f32 - 0.5) * (depth + GAP) - 30.0, f0 + depth / 2.0 + 25.0];
-    let floor = lo[1];
-    let origin = [0.0; 3];
-    // 棚板（上の面は、影のために細かく分ける）。
-    cuboid(&mut all, (front, side), f_span, s_span, [floor - BOARD, floor - 0.6], KIND_BOARD);
-    let cell = 8.0;
-    let (nf, ns) = (((f_span[1] - f_span[0]) / cell).ceil().max(1.0) as usize, ((s_span[1] - s_span[0]) / cell).ceil().max(1.0) as usize);
-    let shade = |f: f32, s: f32| {
-        // いちばん近い箱の足元までの距離で、やわらかく暗くする。
-        let mut d = f32::MAX;
-        for &(cf, cs) in &footprints {
-            let df = ((f - cf).abs() - depth / 2.0).max(0.0);
-            let ds = ((s - cs).abs() - width / 2.0).max(0.0);
-            d = d.min((df * df + ds * ds).sqrt());
-        }
-        1.0 - SHADOW_DARK * (-d / SHADOW_SOFT).exp()
-    };
-    for a in 0..nf {
-        for b in 0..ns {
-            let fa = f_span[0] + (f_span[1] - f_span[0]) * a as f32 / nf as f32;
-            let fb = f_span[0] + (f_span[1] - f_span[0]) * (a + 1) as f32 / nf as f32;
-            let sa = s_span[0] + (s_span[1] - s_span[0]) * b as f32 / ns as f32;
-            let sb = s_span[0] + (s_span[1] - s_span[0]) * (b + 1) as f32 / ns as f32;
-            let p = |f: f32, s: f32| at(origin, front, side, f, s, floor - 0.5);
-            quad(&mut all, [p(fb, sa), p(fb, sb), p(fa, sb), p(fa, sa)], [0.0, 1.0, 0.0], KIND_BOARD, [shade(fb, sa), shade(fb, sb), shade(fa, sb), shade(fa, sa)]);
-        }
+    let mut f_span = [f0 - (deep as f32 - 0.5) * (depth + GAP) - 30.0, f0 + depth / 2.0 + 25.0];
+    let mut s_span = s_span;
+    // 棚に置いた物も、棚板に載るように広げる。
+    for foot in &feet {
+        f_span[1] = f_span[1].max(foot.f + foot.half_f + 15.0);
+        s_span[0] = s_span[0].min(foot.s - foot.half_s - 30.0);
+        s_span[1] = s_span[1].max(foot.s + foot.half_s + 30.0);
     }
+    let axes = (front, side);
+    // 棚板（上の面は、影のために細かく分ける）。
+    cuboid(&mut all, axes, f_span, s_span, [floor - BOARD, floor - 0.6], paint(shelf.board));
+    shaded_top(&mut all, axes, f_span, s_span, floor - 0.5, paint(shelf.board), &feet);
     // 手前の値札の帯（棚板の前に付く）。
-    cuboid(&mut all, (front, side), [f_span[1], f_span[1] + 3.0], s_span, [floor - BOARD - 6.0, floor - BOARD - 6.0 + RAIL], KIND_RAIL);
+    if let Some(rail) = shelf.rail {
+        cuboid(&mut all, axes, [f_span[1], f_span[1] + 3.0], s_span, [floor - BOARD - 6.0, floor - BOARD - 6.0 + RAIL], paint(rail));
+    }
     // 背板（棚板の奥から、次の段の上まで）。
     let top = floor + height + HEADROOM;
-    cuboid(&mut all, (front, side), [f_span[0] - BACK, f_span[0]], s_span, [floor - BOARD - 60.0, top + BOARD + 40.0], KIND_BACK);
+    cuboid(&mut all, axes, [f_span[0] - BACK, f_span[0]], s_span, [floor - BOARD - 60.0, top + BOARD + 40.0], Paint { kind: kind_of(shelf.back), along: 0.0 });
     // 次の段の棚板（値札の帯は付けない。上の端が重くならないように）。
-    cuboid(&mut all, (front, side), f_span, s_span, [top, top + BOARD], KIND_BOARD);
+    if shelf.upper {
+        cuboid(&mut all, axes, f_span, s_span, [top, top + BOARD], paint(shelf.board));
+    }
+    (all, fit)
+}
+
+/// テーブルの天板の厚さと、箱の奥の壁までのあき（mm）。
+const TABLE_TOP: f32 = 32.0;
+const WALL_GAP: f32 = 220.0;
+
+fn build_table(main: &[Vertex], closed: &[Vertex], toward: [f32; 3], table: &Table, others: &[([f32; 3], [f32; 3])]) -> (Vec<Vertex>, Vec<Vertex>) {
+    let (lo, hi) = bounds(closed);
+    let (front, side) = axes_toward(toward[0], toward[2]);
+    let along = if side[2].abs() > 0.5 { 1.0 } else { 0.0 };
+    let center = scale(add(lo, hi), 0.5);
+    let size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+    let depth = dot(size, front.map(f32::abs));
+    let width = dot(size, side.map(f32::abs));
+    let floor = lo[1];
+    let mut all = Vec::with_capacity(main.len() + 130_000);
+    all.extend_from_slice(main);
+    let fit = closed.to_vec();
+    let (f0, s0) = (dot(center, front), dot(center, side));
+    let mut feet = vec![Foot { f: f0, s: s0, half_f: depth / 2.0, half_s: width / 2.0, dark: SHADOW_DARK }];
+    feet.extend(feet_of(others, front, side, floor));
+    // 天板の広さ: 置いた物もすべて載るように、箱と物の範囲から広げる。
+    let (mut f_lo, mut f_hi, mut s_lo, mut s_hi) = (f0 - depth / 2.0, f0 + depth / 2.0, s0 - width / 2.0, s0 + width / 2.0);
+    for foot in &feet {
+        f_lo = f_lo.min(foot.f - foot.half_f);
+        f_hi = f_hi.max(foot.f + foot.half_f);
+        s_lo = s_lo.min(foot.s - foot.half_s);
+        s_hi = s_hi.max(foot.s + foot.half_s);
+    }
+    let reach = (width.max(depth) * 2.5).max(420.0);
+    let back = f_lo - WALL_GAP.max(depth * 0.8);
+    let f_span = [back, f_hi + (depth * 1.6).max(160.0)];
+    let s_span = [s_lo - reach, s_hi + reach];
+    let axes = (front, side);
+    let top = Paint { kind: kind_of(table.top), along };
+    cuboid(&mut all, axes, f_span, s_span, [floor - TABLE_TOP, floor - 0.6], top);
+    shaded_top(&mut all, axes, f_span, s_span, floor - 0.5, top, &feet);
+    if let Some(wall) = table.wall {
+        // 壁は、斜めから見ても端が見えないよう、広く高く。
+        let rise = (size[1] * 6.0).max(1500.0);
+        let wide = (s_span[1] - s_span[0]) * 1.5 + 1500.0;
+        cuboid(&mut all, axes, [back - 12.0, back], [s_span[0] - wide, s_span[1] + wide], [floor - TABLE_TOP - 600.0, floor + rise], Paint { kind: kind_of(wall), along: 0.0 });
+    }
     (all, fit)
 }
 
@@ -206,40 +319,95 @@ mod tests {
     fn unit_box() -> Vec<Vertex> {
         // 幅 60、高さ 100、奥行き 40 の直方体（外側の面として）。
         let mut out = Vec::new();
-        cuboid(&mut out, ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]), [-20.0, 20.0], [-30.0, 30.0], [0.0, 100.0], 0.0);
+        cuboid(&mut out, ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]), [-20.0, 20.0], [-30.0, 30.0], [0.0, 100.0], Paint { kind: 0.0, along: 0.0 });
         out
+    }
+
+    fn on_shelf(across: usize, deep: usize) -> Backdrop {
+        Backdrop::Shelf(Shelf { across, deep, ..Shelf::default() })
     }
 
     #[test]
     fn 棚には箱を横と奥に並べ_真ん中の手前は元の箱() {
         let main = unit_box();
-        let (all, fit) = shelf(&main, &main, [0.0, 0.0, 1.0], Shelf { across: 3, deep: 2 });
+        let (all, fit) = build(&main, &main, [0.0, 0.0, 1.0], &on_shelf(3, 2), &[]);
         let boxes: Vec<&Vertex> = all.iter().filter(|v| v.kind < 2.5).collect();
         assert_eq!(boxes.len(), main.len() * 6);
         assert_eq!(fit.len(), main.len() * 6);
         // 真ん中の手前の箱は、動かさない。
         assert_eq!(boxes[main.len()].pos, main[0].pos);
-        // 棚板、背板、帯がある。
-        for kind in [KIND_BOARD, KIND_BACK, KIND_RAIL] {
-            assert!(all.iter().any(|v| v.kind == kind));
+        // 棚板、背板、帯が、決めた材質で描かれる。
+        let shelf = Shelf::default();
+        for m in [shelf.board, shelf.back, shelf.rail.unwrap()] {
+            assert!(all.iter().any(|v| v.kind == kind_of(m)), "{m:?}");
         }
+        let board = kind_of(shelf.board);
         // 棚板の上面は、箱の底の高さのすぐ下。
-        let top = all.iter().filter(|v| v.kind == KIND_BOARD && v.normal[1] > 0.5).map(|v| v.pos[1]).fold(f32::MIN, f32::max);
+        let top = all.iter().filter(|v| v.kind == board && v.normal[1] > 0.5).map(|v| v.pos[1]).fold(f32::MIN, f32::max);
         assert!(top > 100.0, "上の段の棚板もある");
-        let lower = all.iter().filter(|v| v.kind == KIND_BOARD && v.normal[1] > 0.5 && v.pos[1] < 1.0).map(|v| v.pos[1]).fold(f32::MIN, f32::max);
+        let lower = all.iter().filter(|v| v.kind == board && v.normal[1] > 0.5 && v.pos[1] < 1.0).map(|v| v.pos[1]).fold(f32::MIN, f32::max);
         assert!((-1.0..0.0).contains(&lower), "{lower}");
+    }
+
+    #[test]
+    fn 棚の帯と上の段は_外せる() {
+        let main = unit_box();
+        let plain = Backdrop::Shelf(Shelf { board: Material::Oak, rail: None, upper: false, ..Shelf::default() });
+        let (all, _) = build(&main, &main, [0.0, 0.0, 1.0], &plain, &[]);
+        assert!(!all.iter().any(|v| v.kind == kind_of(Material::Black)));
+        let oak = kind_of(Material::Oak);
+        let top = all.iter().filter(|v| v.kind == oak && v.normal[1] > 0.5).map(|v| v.pos[1]).fold(f32::MIN, f32::max);
+        assert!(top < 1.0, "上の段がない {top}");
+        // 木目は横の軸に沿う（手前が +Z なら、横は X）。
+        assert!(all.iter().filter(|v| v.kind == oak).all(|v| v.uv[1] == 0.0));
+        let (side, _) = build(&main, &main, [1.0, 0.0, 0.0], &plain, &[]);
+        assert!(side.iter().filter(|v| v.kind == oak).all(|v| v.uv[1] == 1.0));
     }
 
     #[test]
     fn 箱の足元の近くは影で暗く_離れると明るい() {
         let main = unit_box();
-        let (all, _) = shelf(&main, &main, [0.0, 0.0, 1.0], Shelf { across: 1, deep: 1 });
-        let top: Vec<&Vertex> = all.iter().filter(|v| v.kind == KIND_BOARD && v.uv[0] < 1.0 && v.normal[1] > 0.5).collect();
+        let (all, _) = build(&main, &main, [0.0, 0.0, 1.0], &on_shelf(1, 1), &[]);
+        let board = kind_of(Shelf::default().board);
+        let top: Vec<&Vertex> = all.iter().filter(|v| v.kind == board && v.uv[0] < 1.0 && v.normal[1] > 0.5).collect();
         let near = top.iter().filter(|v| v.pos[0].abs() < 35.0 && v.pos[2].abs() < 25.0).map(|v| v.uv[0]).fold(1.0, f32::min);
         let far = top.iter().filter(|v| v.pos[0].abs() > 80.0).map(|v| v.uv[0]).fold(0.0, f32::max);
         assert!(near < 0.6 && far > 0.95, "near {near} far {far}");
-        // 抜き穴の判定にかからないよう、UV の y は面の外。
-        assert!(all.iter().filter(|v| v.kind > 2.5).all(|v| v.uv[1] == 5.0));
+    }
+
+    #[test]
+    fn テーブルには箱を_1_つ載せ_置いた物にも影が付く() {
+        let main = unit_box();
+        let table = Backdrop::Table(Table::default());
+        // 箱の手前（+Z）150 mm に、幅 40 の物。
+        let thing = ([-20.0, 0.0, 130.0], [20.0, 30.0, 170.0]);
+        let (all, fit) = build(&main, &main, [0.0, 0.0, 1.0], &table, &[thing]);
+        assert_eq!(all.iter().filter(|v| v.kind < 2.5).count(), main.len());
+        assert_eq!(fit.len(), main.len());
+        let t = Table::default();
+        let top: Vec<&Vertex> = all.iter().filter(|v| v.kind == kind_of(t.top) && v.normal[1] > 0.5).collect();
+        // 天板は、置いた物より手前まである。
+        assert!(top.iter().any(|v| v.pos[2] > 200.0));
+        let under = top.iter().filter(|v| v.pos[0].abs() < 20.0 && (135.0..165.0).contains(&v.pos[2])).map(|v| v.uv[0]).fold(1.0, f32::min);
+        assert!(under < 0.7, "物の下は暗い {under}");
+        // 奥に壁が立つ。
+        let wall: Vec<&Vertex> = all.iter().filter(|v| v.kind == kind_of(t.wall.unwrap())).collect();
+        assert!(wall.iter().all(|v| v.pos[2] < -200.0));
+        assert!(wall.iter().any(|v| v.pos[1] > 500.0));
+        // 場面なしなら、箱だけ。
+        let (alone, none) = build(&main, &main, [0.0, 0.0, 1.0], &Backdrop::None, &[thing]);
+        assert_eq!(alone.len(), main.len());
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn 場面の元は_箱の足元の真ん中() {
+        let main = unit_box();
+        let frame = frame_of(&main, [1.0, 0.0, 0.2]);
+        assert_eq!(frame.origin, [0.0, 0.0, 0.0]);
+        assert_eq!(frame.front, [1.0, 0.0, 0.0]);
+        // 手前に 10、横に 5、上に 2。
+        assert_eq!(frame.point(10.0, 5.0, 2.0), [10.0, 2.0, -5.0]);
     }
 
     #[test]
