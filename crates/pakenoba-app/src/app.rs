@@ -44,6 +44,8 @@ mod local_ai;
 pub(crate) mod adjust;
 mod vectorize;
 mod model3d;
+mod mp4;
+mod scene;
 mod menus;
 mod peek;
 mod splash;

@@ -290,7 +290,18 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     var paper = globals.paper_front;
     var base: vec3<f32>;
     var shade = 1.0;
-    if in.kind > 1.5 {
+    if in.kind > 2.5 {
+        // 書き出しの場面（棚）。色は種類で決める: 3 は白い棚板、4 は背板、5 は値札の帯。UV の x は影（1 で影なし）。
+        var c = vec3<f32>(0.80, 0.79, 0.76);
+        if in.kind > 4.5 {
+            c = vec3<f32>(0.05, 0.055, 0.065);
+        } else if in.kind > 3.5 {
+            c = vec3<f32>(0.52, 0.53, 0.55);
+        }
+        paper = vec4<f32>(c, 0.55);
+        base = c;
+        shade = clamp(in.uv.x, 0.0, 1.0);
+    } else if in.kind > 1.5 {
         paper = globals.paper_edge;
         base = paper.rgb;
     } else if in.kind > 0.5 {

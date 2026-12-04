@@ -66,6 +66,8 @@ sha2 = "0.11"
 # Web カメラの映像。JPEG のほどき（mozjpeg、C の部品）は使わず、zune-jpeg でほどく。
 [target.'cfg(windows)'.dependencies]
 nokhwa = { version = "0.10.11", default-features = false, features = ["input-msmf"] }
+# 動画（MP4、H.264）の書き出しに、Windows に入っている Media Foundation を使う（nokhwa と同じ版）。
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_System_Com"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 nokhwa = { version = "0.10.11", default-features = false, features = ["input-v4l"] }
 [target.'cfg(target_os = "macos")'.dependencies]

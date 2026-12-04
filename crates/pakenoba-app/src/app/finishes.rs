@@ -153,6 +153,7 @@ impl App {
 
     /// 加工の版の絵（表か裏、2 枚 1 組。くわしくは `make_finish_maps`）。
     /// 作った版は、加工とつないだ柄が変わらないかぎり覚えておいて使う（ほかの柄を動かすたびに作り直さない）。
+    #[cfg(test)]
     pub(super) fn finish_maps(&self, back: bool) -> Option<Maps> {
         self.finish_maps_live(back, false)
     }
@@ -203,7 +204,7 @@ impl App {
                 let (surface, tpl) = (self.surface.clone(), (**t).clone());
                 let (tx, rx) = std::sync::mpsc::channel();
                 let spawned = std::thread::Builder::new().name("finish-maps".into()).spawn(move || {
-                    let _ = tx.send(make_finish_maps(&surface, &tpl, &items, w, h, back).map(Arc::new));
+                    let _ = tx.send(make_finish_maps(&surface, &tpl, &items, w, h, back, None).map(Arc::new));
                 });
                 if spawned.is_ok() {
                     running[side] = Some((key, rx));
@@ -211,7 +212,7 @@ impl App {
             }
             return stale;
         }
-        let maps = make_finish_maps(&self.surface, t, &items, w, h, back).map(Arc::new);
+        let maps = make_finish_maps(&self.surface, t, &items, w, h, back, None).map(Arc::new);
         lock(&KEPT)[side] = Some((key, maps.clone()));
         maps
     }
@@ -328,6 +329,11 @@ impl App {
     }
 
     /// 展開図の表示の絵に、加工の場所を重ねて見せる（箔はその箔の色、部分 UV ニスは薄い水色、白版は白）。
+    /// 加工の版を、書き出しの細かさ `frame` で作る（覚えておかない。3D の書き出しなど）。
+    pub(super) fn finish_maps_at(&self, back: bool, frame: crate::art::Frame) -> Option<[Vec<u8>; 2]> {
+        make_finish_maps(&self.surface, &self.template, &self.finish_items(back), frame.w, frame.h, back, Some(frame))
+    }
+
     pub(super) fn overlay_finishes(&self, flat: &mut [u8], maps: &[Vec<u8>; 2]) {
         overlay_finishes(flat, maps);
     }
@@ -657,13 +663,19 @@ impl App {
 ///
 /// 1 枚目: R が箔の量、G が箔の種類、B が箔のうねり、A が浮き出しの高さ（128 が 0、255 が `MAX_RELIEF_MM`、0 がその逆）。
 /// 2 枚目: R が部分 UV ニスの量、G がそのつや消しの度合い（0 がグロス、255 がマット）、B が白版の量、A は使わない。
-fn make_finish_maps(surface: &pakenoba_core::surface::Surface, tpl: &pakenoba_core::template::Template, items: &[(Finish, crate::paint::Placed)], w: usize, h: usize, back: bool) -> Option<[Vec<u8>; 2]> {
+/// `frame` があれば、その細かさで（書き出し）。なければ画面の細かさで、大きさは `w`、`h`。
+fn make_finish_maps(surface: &pakenoba_core::surface::Surface, tpl: &pakenoba_core::template::Template, items: &[(Finish, crate::paint::Placed)], w: usize, h: usize, back: bool, frame: Option<crate::art::Frame>) -> Option<[Vec<u8>; 2]> {
+    let ppm = frame.map_or(crate::art::PX_PER_MM, |f| f.ppm);
     let mut map: Option<Vec<u8>> = None;
     let mut extra: Option<Vec<u8>> = None;
     let mut relief: Option<Vec<f32>> = None;
     for (finish, shape) in items {
         let mut layer = vec![0u8; w * h * 4];
-        paint(surface, tpl, std::slice::from_ref(shape), Marks::default(), back, Canvas::screen(w, h, &mut layer));
+        let canvas = match frame {
+            Some(frame) => Canvas::at(frame, &mut layer),
+            None => Canvas::screen(w, h, &mut layer),
+        };
+        paint(surface, tpl, std::slice::from_ref(shape), Marks::default(), back, canvas);
         let map = map.get_or_insert_with(|| [0u8, 0, 0, 128].repeat(w * h));
         let extra = extra.get_or_insert_with(|| [0u8, 0, 0, 255].repeat(w * h));
         match finish.kind {
@@ -688,7 +700,7 @@ fn make_finish_maps(surface: &pakenoba_core::surface::Surface, tpl: &pakenoba_co
         if finish.kind == FinishKind::Emboss {
             // 形を、縁の幅だけぼかして坂にし、高さを掛けて足す（重なったエンボスは足し合わせる）。
             let mut cover: Vec<f32> = layer.chunks_exact(4).map(|p| p[3] as f32 / 255.0).collect();
-            let r = (finish.edge * crate::art::PX_PER_MM * 0.5).round() as usize;
+            let r = (finish.edge * ppm * 0.5).round() as usize;
             soften(&mut cover, w, h, r.max(1));
             let sign = if finish.deboss { -1.0 } else { 1.0 };
             let heights = relief.get_or_insert_with(|| vec![0.0f32; w * h]);

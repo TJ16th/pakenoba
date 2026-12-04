@@ -1,8 +1,8 @@
 //! 出力の工程の、型紙の PSD 以外の書き出し。
 //!
 //! - 16:9 の画像（スライド用）: いまの視点の箱を、PNG で。背景は、明るい灰色、白、透明から選ぶ。
-//! - 箱開けの動画: 閉じた箱が開く動きを、GIF で。少しずつ回り込む動きも付けられる。
-//!   1 回の画面の更新で 1 コマずつ描き、別のスレッドで GIF にまとめる（書き出しの間も、画面は止まらない）。
+//! - 箱開けの動画: 閉じた箱が開く動きを、MP4（Windows。H.264、30 コマ）か GIF（20 コマ）で。少しずつ回り込む動きも付けられる。
+//!   1 回の画面の更新で 1 コマずつ描き、別のスレッドで動画にまとめる（書き出しの間も、画面は止まらない）。
 //! - 実寸の型紙: 展開図を実寸で、A4 か A3 に分けた PDF に（print.rs）。
 //!
 //! どれも、選んでいる柄の枠、カーソルの下の枠、ガイドの線を消した絵で描く。
@@ -25,7 +25,7 @@ use crate::paint::{Canvas, Marks, paint};
 use crate::print::{Paper, PrintSettings, ReadyColor, ReadySide, SheetPrint, print_pdf, print_ready_pdf, tile};
 
 /// 出力の種類（左の一覧の順）。
-pub(super) const OUTPUTS: [(&str, bool); 12] = [("Dieline (PSD)", true), ("16:9 image (for slides)", true), ("Box-opening video", true), ("Store shelf picture", false), ("Full-size dieline (printed on A4 or A3 sheets)", true), ("Peek-in view (webcam)", true), ("Print-ready PDF (full size, with finish plates)", true), ("Images for generative AI (ControlNet, Firefly)", true), ("3D model (GLB, OBJ)", true), ("Variants side by side", true), ("Proof sheets (PDF)", true), ("Color vision check", true)];
+pub(super) const OUTPUTS: [(&str, bool); 12] = [("Dieline (PSD)", true), ("16:9 image (for slides)", true), ("Box-opening video", true), ("Store shelf picture", true), ("Full-size dieline (printed on A4 or A3 sheets)", true), ("Peek-in view (webcam)", true), ("Print-ready PDF (full size, with finish plates)", true), ("Images for generative AI (ControlNet, Firefly)", true), ("3D model (GLB, OBJ)", true), ("Variants side by side", true), ("Proof sheets (PDF)", true), ("Color vision check", true)];
 /// バリエーションを並べた絵の出力の番号。
 pub(super) const COMPARE_OUTPUT: usize = 9;
 /// 校正紙の出力の番号。
@@ -38,14 +38,38 @@ pub(super) const READY_OUTPUT: usize = 6;
 pub(super) const VIEW_OUTPUT: usize = 7;
 /// 3D の書き出しの番号。
 pub(super) const MODEL_OUTPUT: usize = 8;
+/// 店の棚に並べた絵の番号。
+pub(super) const SHELF_OUTPUT: usize = 3;
 
 /// 画像の大きさ（16:9）。
 pub(super) const SHOT_SIZES: [(&str, [u32; 2]); 2] = [("1920 x 1080", [1920, 1080]), ("3840 x 2160 (4K)", [3840, 2160])];
 /// 背景の色。最後は透明。
 const BACKGROUNDS: [(&str, [f32; 4]); 3] = [("Light gray", [0.93, 0.93, 0.92, 1.0]), ("White", [1.0, 1.0, 1.0, 1.0]), ("Transparent", [0.0, 0.0, 0.0, 0.0])];
 /// 動画の大きさと、1 秒のコマ数。
-const MOVIE_SIZES: [(&str, [u32; 2]); 2] = [("960 x 540", [960, 540]), ("1280 x 720", [1280, 720])];
+const MOVIE_SIZES: [(&str, [u32; 2]); 3] = [("960 x 540", [960, 540]), ("1280 x 720", [1280, 720]), ("1920 x 1080", [1920, 1080])];
+/// GIF の 1 秒のコマ数（プレビューもこれで動かす）。
 const MOVIE_FPS: u32 = 20;
+/// MP4 の 1 秒のコマ数。
+const MP4_FPS: u32 = 30;
+
+/// 動画の形式。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub(super) enum MovieFormat {
+    /// GIF（スライドにそのまま貼れる。色は 256 色まで）。
+    #[default]
+    Gif,
+    /// MP4（H.264。色がきれいで小さい。Windows だけ）。
+    Mp4,
+}
+
+impl MovieFormat {
+    fn fps(self) -> u32 {
+        match self {
+            MovieFormat::Gif => MOVIE_FPS,
+            MovieFormat::Mp4 => MP4_FPS,
+        }
+    }
+}
 
 /// 出力の設定。
 #[derive(Clone)]
@@ -56,6 +80,14 @@ pub(super) struct OutputSettings {
     pub movie_seconds: f32,
     /// 開けながら、少し回り込む。
     pub movie_turn: bool,
+    /// 動画の形式。
+    pub movie_format: MovieFormat,
+    /// 店の棚に並べるときの、並べる数。
+    pub shelf: super::scene::Shelf,
+    /// 箱開けの動画を、店の棚に並べて描く。
+    pub movie_shelf: bool,
+    /// 3D の書き出しの絵の細かさ（`model3d::MODEL_DETAILS` の番号）。
+    pub model_detail: usize,
     pub print: PrintSettings,
     /// 型紙の PSD と入稿用の PDF の細かさ（dpi。100 は画面と同じ）。
     pub dpi: u32,
@@ -122,7 +154,7 @@ impl ReadyColorChoice {
 
 impl Default for OutputSettings {
     fn default() -> Self {
-        OutputSettings { shot_size: 0, background: 0, movie_size: 0, movie_seconds: 3.0, movie_turn: true, print: PrintSettings::default(), dpi: 350, bleed: 3.0, view_size: 0, even_faces: true, color: ReadyColorChoice::Rgb, assembled: false, all_variants: false, compare_3d: true, compare_marks: true, proof_paper: Paper::A4, compare_vision: crate::vision::Vision::Normal }
+        OutputSettings { shot_size: 0, background: 0, movie_size: 0, movie_seconds: 3.0, movie_turn: true, movie_format: if super::mp4::available() { MovieFormat::Mp4 } else { MovieFormat::Gif }, shelf: super::scene::Shelf::default(), movie_shelf: false, model_detail: 2, print: PrintSettings::default(), dpi: 350, bleed: 3.0, view_size: 0, even_faces: true, color: ReadyColorChoice::Rgb, assembled: false, all_variants: false, compare_3d: true, compare_marks: true, proof_paper: Paper::A4, compare_vision: crate::vision::Vision::Normal }
     }
 }
 
@@ -134,6 +166,8 @@ pub(super) struct MoviePreview {
     /// 隠している、選んだ柄の枠とガイド（終わったら戻す）。
     kept: Option<(Option<usize>, Vec<usize>, bool)>,
     pub(super) texture: Option<egui::TextureHandle>,
+    /// 書き出す絵（止まった絵）のプレビュー。いまの開き具合と視点のまま描く。
+    still: bool,
 }
 
 /// プレビューの絵の大きさ（動画と同じ 16:9）。
@@ -234,12 +268,31 @@ impl App {
     }
 
     /// いまの視点の箱を、`size` の画像に描く。`frame` が真なら、開けきった箱が収まる視点にする（動画で、コマごとに大きさが変わらないように）。
-    pub(super) fn render_box(&mut self, rs: &egui_wgpu::RenderState, size: [u32; 2], open: [f32; 2], yaw: f32, background: [f32; 4], frame: bool) -> Result<Vec<u8>, String> {
-        let mesh = self.template.build_mesh_at(self.fold, [1.0 - open[0], 1.0 - open[1]]);
-        let fit = if frame { self.template.build_mesh_at(self.fold, [0.0, 1.0 - open[1]]) } else { mesh.clone() };
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn render_box(&mut self, rs: &egui_wgpu::RenderState, size: [u32; 2], open: [f32; 2], yaw: f32, background: [f32; 4], frame: bool, shelf: Option<super::scene::Shelf>) -> Result<Vec<u8>, String> {
+        let mut mesh = self.template.build_mesh_at(self.fold, [1.0 - open[0], 1.0 - open[1]]);
+        let mut fit = if frame { self.template.build_mesh_at(self.fold, [0.0, 1.0 - open[1]]) } else { mesh.clone() };
+        // 棚に並べるときは、真ん中の手前にこの箱、ほかの場所に閉じた箱。視点は、並べた箱に合わせる。
+        if let Some(shelf) = shelf {
+            let closed = self.template.build_mesh_at(self.fold, [1.0, 1.0]);
+            // 棚の手前は、箱の正面の向き。分からなければ、見ている側。
+            let (front, _) = self.dims.front_and_around(&self.template);
+            let t = &self.template;
+            let uv_of = |p: [f32; 2]| [(p[0] - t.min[0]) / (t.max[0] - t.min[0]), (t.max[1] - p[1]) / (t.max[1] - t.min[1])];
+            let toward = super::scene::facing(&closed, &t.panels[front].outline, uv_of).unwrap_or([yaw.sin(), 0.0, yaw.cos()]);
+            let (scene, boxes) = super::scene::shelf(&mesh, &closed, toward, shelf);
+            if frame {
+                // 動画は、開けきった真ん中の箱も入るように。
+                fit.extend(boxes);
+            } else {
+                fit = boxes;
+            }
+            mesh = scene;
+        }
         let aspect = size[0] as f32 / size[1] as f32;
         // 動画は、開けきった箱が画面いっぱいに収まる視点（向きだけ、いまの視点から取る）。
-        let (view_aspect, zoom) = if frame { (aspect, 1.25) } else { (self.solid_aspect, self.zoom) };
+        // 棚の絵は、並べた箱が絵の中に収まるように（立体の表示の枠の形には合わせない）。
+        let (view_aspect, zoom) = if frame { (aspect, 1.25) } else if shelf.is_some() { (aspect, self.zoom) } else { (self.solid_aspect, self.zoom) };
         let view_proj = camera(&fit, aspect, view_aspect, yaw, self.pitch, zoom, self.ortho);
         let holes = self.holes();
         // 書き出す絵は、画面の見え方の模擬にかかわらず、そのままの色で描く。
@@ -265,7 +318,8 @@ impl App {
         let size = SHOT_SIZES[self.output.shot_size].1;
         let background = BACKGROUNDS[self.output.background].1;
         let kept = self.clean_art(ctx, &rs);
-        let result = self.render_box(&rs, size, self.open, self.yaw, background, false).and_then(|rgba| png_bytes(size[0], size[1], &rgba));
+        let shelf = (self.output_kind == SHELF_OUTPUT).then_some(self.output.shelf);
+        let result = self.render_box(&rs, size, self.open, self.yaw, background, false, shelf).and_then(|rgba| png_bytes(size[0], size[1], &rgba));
         self.restore_marks(kept);
         match result.and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string())) {
             Ok(()) => self.say(t!("Saved {} ({} x {} px)", path.display(), size[0], size[1])),
@@ -284,9 +338,37 @@ impl App {
         if !self.template.can_open_at(0) {
             return self.say(t!("This box type has no opening motion."));
         }
-        let Some(path) = self.ask_output(t!("Save the box-opening video"), t!("GIF animation"), "gif", t!("box-opening")) else { return };
+        let format = if super::mp4::available() { self.output.movie_format } else { MovieFormat::Gif };
+        let (kind, ext) = match format {
+            MovieFormat::Gif => (t!("GIF animation"), "gif"),
+            MovieFormat::Mp4 => (t!("MP4 video"), "mp4"),
+        };
+        let Some(path) = self.ask_output(t!("Save the box-opening video"), kind, ext, t!("box-opening")) else { return };
         let size = MOVIE_SIZES[self.output.movie_size].1;
-        let total = ((self.output.movie_seconds * MOVIE_FPS as f32).round() as u32).max(10);
+        let total = ((self.output.movie_seconds * format.fps() as f32).round() as u32).max(10);
+        if format == MovieFormat::Mp4 {
+            // コマは番号の順に届く。届いた順に、MP4 に書く（エンコードは Media Foundation が手分けする）。
+            let (send, receive) = mpsc::sync_channel::<(u32, Vec<u8>)>(4);
+            let file_path = path.clone();
+            let writer = std::thread::Builder::new()
+                .name("pakenoba-movie".to_owned())
+                .spawn(move || -> Result<(), String> {
+                    let mut writer = super::mp4::Writer::create(&file_path, size[0], size[1], MP4_FPS)?;
+                    for (_, rgba) in receive {
+                        writer.push(&rgba)?;
+                    }
+                    writer.finish()
+                })
+                .map_err(|e| e.to_string());
+            match writer {
+                Ok(writer) => {
+                    self.movie = Some(MovieJob { frame: 0, total, yaw: self.yaw, kept: None, pending: None, send: Some(send), writer: Some(writer), path });
+                    self.say(t!("Exporting the video…"));
+                }
+                Err(e) => self.say(t!("Could not export the video: {e}")),
+            }
+            return;
+        }
         // コマを受け取って GIF にまとめる。色を 256 色に絞るのが重いので、何人かで手分けして絞り、書く係が順に並べて書く。
         let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).saturating_sub(1).clamp(1, 6);
         let (send, receive) = mpsc::sync_channel::<(u32, Vec<u8>)>(workers * 2);
@@ -348,7 +430,18 @@ impl App {
         if self.render_state.is_none() || !self.template.can_open_at(0) {
             return;
         }
-        self.movie_preview = Some(MoviePreview { start: std::time::Instant::now(), yaw: self.yaw, kept: None, texture: None });
+        self.movie_preview = Some(MoviePreview { start: std::time::Instant::now(), yaw: self.yaw, kept: None, texture: None, still: false });
+    }
+
+    /// 書き出す絵のプレビューを始める（もう一度押すと止める）。棚に並べたときに、どう写るかを見る。
+    pub(super) fn toggle_still_preview(&mut self) {
+        if self.movie_preview.is_some() {
+            return self.stop_movie_preview();
+        }
+        if self.render_state.is_none() {
+            return;
+        }
+        self.movie_preview = Some(MoviePreview { start: std::time::Instant::now(), yaw: self.yaw, kept: None, texture: None, still: true });
     }
 
     fn stop_movie_preview(&mut self) {
@@ -370,6 +463,7 @@ impl App {
         let t = preview.start.elapsed().as_secs_f32() % cycle;
         let frame = ((t * MOVIE_FPS as f32) as u32).min(total - 1);
         let yaw0 = preview.yaw;
+        let still = preview.still;
         if preview.kept.is_none() {
             let kept = self.clean_art(ctx, &rs);
             if let Some(preview) = self.movie_preview.as_mut() {
@@ -378,7 +472,9 @@ impl App {
         }
         let (open, swing) = movie_pose(frame, total, self.output.movie_turn);
         let background = BACKGROUNDS[self.output.background.min(1)].1;
-        if let Ok(rgba) = self.render_box(&rs, PREVIEW_SIZE, [open, 0.0], yaw0 + swing, background, true) {
+        // 止まった絵のプレビューは、いまの視点と開き具合で、書き出す絵と同じように描く（視点を回すと付いてくる）。
+        let drawn = if still { self.render_box(&rs, PREVIEW_SIZE, self.open, self.yaw, background, false, Some(self.output.shelf)) } else { self.render_box(&rs, PREVIEW_SIZE, [open, 0.0], yaw0 + swing, background, true, self.output.movie_shelf.then_some(self.output.shelf)) };
+        if let Ok(rgba) = drawn {
             let image = egui::ColorImage::from_rgba_unmultiplied([PREVIEW_SIZE[0] as usize, PREVIEW_SIZE[1] as usize], &rgba);
             if let Some(preview) = self.movie_preview.as_mut() {
                 match &mut preview.texture {
@@ -469,7 +565,7 @@ impl App {
             let (open, swing) = movie_pose(frame, total, self.output.movie_turn);
             let size = MOVIE_SIZES[self.output.movie_size].1;
             let background = BACKGROUNDS[self.output.background.min(1)].1;
-            let rendered = self.render_box(&rs, size, [open, 0.0], yaw0 + swing, background, true);
+            let rendered = self.render_box(&rs, size, [open, 0.0], yaw0 + swing, background, true, self.output.movie_shelf.then_some(self.output.shelf));
             let job = self.movie.as_mut().expect("movie job present");
             match rendered {
                 Ok(rgba) => {
@@ -727,6 +823,17 @@ impl App {
         });
     }
 
+    /// 店の棚に並べる数（横と奥）。
+    fn shelf_counts(&mut self, ui: &mut egui::Ui) {
+        let shelf = &mut self.output.shelf;
+        form_row(ui, t!("Side by side"), |ui| {
+            ui.add(egui::DragValue::new(&mut shelf.across).range(1..=9).speed(0.05));
+        });
+        form_row(ui, t!("Rows back"), |ui| {
+            ui.add(egui::DragValue::new(&mut shelf.deep).range(1..=4).speed(0.05));
+        });
+    }
+
     /// 書き出す絵の画素の数と、細かさの足りない画像の注意。
     fn resolution_info(&self, ui: &mut egui::Ui) {
         let frame = self.export_frame();
@@ -795,8 +902,12 @@ impl App {
                     ui.label(t!("After painting on it in Photoshop or another app, drop the PSD on the window (or choose File > Import dieline artwork (PSD)…). It comes back as the dieline artwork in the Layers panel."));
                 });
             }
-            1 => {
-                ui.label(t!("Saves the box as you see it now as a 16:9 image (PNG). Set the angle and size by dragging and scrolling on the box in the middle."));
+            1 | SHELF_OUTPUT => {
+                if kind == SHELF_OUTPUT {
+                    ui.label(t!("Saves a 16:9 image (PNG) of the box on a store shelf, with copies standing beside and behind it. The shelf faces the side you look from; set the angle and size on the box in the middle."));
+                } else {
+                    ui.label(t!("Saves the box as you see it now as a 16:9 image (PNG). Set the angle and size by dragging and scrolling on the box in the middle."));
+                }
                 settings_section(ui, |ui| {
                     form_row(ui, t!("Size"), |ui| {
                         egui::ComboBox::from_id_salt("shot-size").width(ui.available_width()).selected_text(pakenoba_i18n::tr(SHOT_SIZES[self.output.shot_size].0)).show_ui(ui, |ui| {
@@ -812,12 +923,25 @@ impl App {
                             }
                         });
                     });
+                    if kind == SHELF_OUTPUT {
+                        self.shelf_counts(ui);
+                    }
                 });
-                info(ui, t!("The frame in the middle shows what goes into the image."));
+                if kind == SHELF_OUTPUT {
+                    info(ui, t!("The box in the middle shows only your box. Press Preview to see the shelf as it will be saved."));
+                } else {
+                    info(ui, t!("The frame in the middle shows what goes into the image."));
+                }
             }
             2 => {
-                ui.label(t!("Saves the closed box opening as a GIF animation you can put on a slide. It starts from the current angle. The size is set so the fully open box fits."));
+                ui.label(t!("Saves the closed box opening as a video you can put on a slide. It starts from the current angle. The size is set so the fully open box fits."));
                 settings_section(ui, |ui| {
+                    form_row(ui, t!("Format"), |ui| {
+                        if super::mp4::available() {
+                            ui.radio_value(&mut self.output.movie_format, MovieFormat::Mp4, t!("MP4")).on_hover_text(t!("H.264 video at 30 frames per second. Smooth colors and a small file; plays in PowerPoint, Keynote, browsers and social media"));
+                        }
+                        ui.radio_value(&mut self.output.movie_format, MovieFormat::Gif, t!("GIF")).on_hover_text(t!("An animation at 20 frames per second that plays anywhere, even where video does not. Up to 256 colors, so gradients can band"));
+                    });
                     form_row(ui, t!("Size"), |ui| {
                         egui::ComboBox::from_id_salt("movie-size").width(ui.available_width()).selected_text(pakenoba_i18n::tr(MOVIE_SIZES[self.output.movie_size].0)).show_ui(ui, |ui| {
                             for (i, (label, _)) in MOVIE_SIZES.iter().enumerate() {
@@ -838,6 +962,12 @@ impl App {
                     form_row(ui, "", |ui| {
                         ui.checkbox(&mut self.output.movie_turn, t!("Turn slightly while opening"));
                     });
+                    form_row(ui, "", |ui| {
+                        ui.checkbox(&mut self.output.movie_shelf, t!("On a store shelf")).on_hover_text(t!("Copies of the box stand closed beside and behind it on a shelf; the front middle one opens"));
+                    });
+                    if self.output.movie_shelf {
+                        self.shelf_counts(ui);
+                    }
                 });
                 if !self.template.can_open_at(0) {
                     warn(ui, t!("This box type has no opening motion."));
@@ -906,6 +1036,22 @@ impl App {
             }
             MODEL_OUTPUT => {
                 ui.label(t!("Saves the box as a 3D model, folded and opened as it is now on screen, with the artwork on the outside and inside."));
+                settings_section(ui, |ui| {
+                    form_row(ui, t!("Artwork detail"), |ui| {
+                        let details = super::model3d::MODEL_DETAILS;
+                        egui::ComboBox::from_id_salt("model-detail").width(ui.available_width()).selected_text(pakenoba_i18n::tr(details[self.output.model_detail.min(details.len() - 1)].0)).show_ui(ui, |ui| {
+                            for (i, (label, _)) in details.iter().enumerate() {
+                                ui.selectable_value(&mut self.output.model_detail, i, pakenoba_i18n::tr(label));
+                            }
+                        });
+                    });
+                });
+                // 絵の大きさの目安（長いほうは上限まで）。
+                let tpl = &self.template;
+                let long = (tpl.max[0] - tpl.min[0]).max(tpl.max[1] - tpl.min[1]);
+                let dpi = super::model3d::MODEL_DETAILS[self.output.model_detail.min(3)].1;
+                let px = ((long * dpi / 25.4).ceil() as usize).min(super::model3d::MODEL_LONG);
+                info(ui, &t!("The outside and inside artwork are each about {px} pixels on the long side. Higher is sharper in close-ups and renders, but the file is bigger.", px = px));
                 details(ui, "model", |ui| {
                     ui.label(t!("Lengths are in meters. Foil, embossing and varnish are baked into the artwork as colors; their shine is not included."));
                     ui.label(t!("To look at it on Windows, use Blender, or open it in a browser viewer such as Babylon.js Sandbox."));
@@ -995,9 +1141,16 @@ impl App {
                     self.export_psd();
                 }
             }
-            1 => {
+            1 | SHELF_OUTPUT => {
                 if primary(ui, t!("Save image…")).clicked() {
                     self.export_image(&ctx);
+                }
+                if kind == SHELF_OUTPUT {
+                    ui.add_space(4.0);
+                    let playing = self.movie_preview.is_some();
+                    if ui.add(egui::Button::new(if playing { t!("Stop preview") } else { t!("Preview") }).min_size(egui::vec2(0.0, 26.0))).on_hover_text(t!("Shows the picture on screen, the same as it will be saved. Turn the box to change the angle")).clicked() {
+                        self.toggle_still_preview();
+                    }
                 }
             }
             2 => {
@@ -1134,8 +1287,8 @@ impl App {
 pub(super) const OUTPUT_NAMES: [(&str, &str); 12] = [
     ("Dieline", "PSD · with layers"),
     ("16:9 image", "PNG · for slides"),
-    ("Box-opening video", "GIF"),
-    ("Store shelf picture", ""),
+    ("Box-opening video", "MP4 / GIF"),
+    ("Store shelf picture", "PNG · copies of the box on a shelf"),
     ("Full-size dieline", "PDF · split into A4 or A3 sheets"),
     ("Peek-in view", "Webcam"),
     ("Print-ready PDF", "Full size · finish plates · CMYK"),

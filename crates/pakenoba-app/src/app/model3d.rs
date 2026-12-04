@@ -13,6 +13,11 @@ use super::App;
 use crate::art::alpha_over;
 use crate::paint::{Canvas, Marks, paint};
 
+/// 3D の書き出しの絵の細かさ（名前と dpi）。
+pub(super) const MODEL_DETAILS: [(&str, f32); 4] = [("Screen (100 dpi)", 101.6), ("200 dpi", 200.0), ("300 dpi", 300.0), ("600 dpi", 600.0)];
+/// 3D の書き出しの絵の、長いほうの画素数の上限（Blender やたいていの 3D アプリが読める大きさ）。
+pub(super) const MODEL_LONG: usize = 16384;
+
 /// 紙の 3 つの面（表、裏、断面）。
 const PARTS: [&str; 3] = ["outside", "inside", "edge"];
 
@@ -29,8 +34,14 @@ pub(super) struct Model {
 }
 
 impl App {
-    /// いまの箱の形と、柄を焼き込んだ絵。
+    /// いまの箱の形と、柄を焼き込んだ絵（画面の細かさ）。
+    #[cfg(test)]
     pub(super) fn model(&self) -> Model {
+        self.model_at(crate::art::PX_PER_MM)
+    }
+
+    /// いまの箱の形と、柄を焼き込んだ絵（1 mm `ppm` 画素。絵の長いほうは `MODEL_LONG` まで）。
+    pub(super) fn model_at(&self, ppm: f32) -> Model {
         let mesh = self.template.build_mesh_at(self.fold, [1.0 - self.open[0], 1.0 - self.open[1]]);
         let mut parts: [Vec<Vertex>; 3] = Default::default();
         for tri in mesh.chunks_exact(3) {
@@ -38,15 +49,19 @@ impl App {
             parts[part].extend_from_slice(tri);
         }
         let colors = crate::gpu::paper_colors(self.material.paper);
-        let (w, h) = (self.sheet.w, self.sheet.h);
+        // 絵の範囲は、型の外形（UV の 0〜1）。長いほうが `MODEL_LONG` を超えないように細かさを抑える。
+        let tpl = &self.template;
+        let long = (tpl.max[0] - tpl.min[0]).max(tpl.max[1] - tpl.min[1]).max(1.0);
+        let frame = crate::art::Frame::of(tpl, ppm.min(MODEL_LONG as f32 / long), 0.0);
+        let (w, h) = (frame.w, frame.h);
         let texture = |back: bool| {
             let paper = colors[usize::from(back)].0;
             let mut rgba = [paper[0], paper[1], paper[2], 255].repeat(w * h);
-            if let Some(custom) = self.custom[usize::from(back)].as_deref() {
-                alpha_over(&mut rgba, custom);
+            if let Some(base) = self.bases[usize::from(back)].as_ref() {
+                alpha_over(&mut rgba, &base.fitted(tpl, frame));
             }
-            paint(&self.surface, &self.template, &self.decals, Marks::default(), back, Canvas::output(w, h, &mut rgba));
-            if let Some(maps) = self.finish_maps(back) {
+            paint(&self.surface, tpl, &self.decals, Marks::default(), back, Canvas::at(frame, &mut rgba));
+            if let Some(maps) = self.finish_maps_at(back, frame) {
                 self.overlay_finishes(&mut rgba, &maps);
             }
             // 紙のない所は透けないように、すべて不透明にする（三角形の外は使わない）。
@@ -58,10 +73,15 @@ impl App {
         Model { parts, textures: [texture(false), texture(true)], size: [w, h], edge_color: colors[2].0, roughness: [colors[0].1, colors[1].1, colors[2].1] }
     }
 
+    /// 書き出す絵の細かさ（1 mm の画素数）。
+    fn model_ppm(&self) -> f32 {
+        MODEL_DETAILS[self.output.model_detail.min(MODEL_DETAILS.len() - 1)].1 / 25.4
+    }
+
     /// GLB で保存する（場所を選ぶ）。
     pub(super) fn export_glb(&mut self) {
         let Some(path) = self.ask_output(t!("Save the 3D model (GLB)"), "GLB", "glb", t!("3d")) else { return };
-        let result = glb(&self.model()).and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string()));
+        let result = glb(&self.model_at(self.model_ppm())).and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string()));
         match result {
             Ok(()) => self.say(t!("Saved {}. It opens in Blender, in a browser viewer such as Babylon.js Sandbox, and in many 3D apps.", path.display())),
             Err(e) => self.say(t!("Could not save the 3D model: {e}")),
@@ -71,7 +91,7 @@ impl App {
     /// OBJ で保存する（.obj と、同じ名前の .mtl と、表と裏の絵の PNG を、同じフォルダに）。
     pub(super) fn export_obj(&mut self) {
         let Some(path) = self.ask_output(t!("Save the 3D model (OBJ)"), "OBJ", "obj", t!("3d")) else { return };
-        match obj(&self.model(), &path) {
+        match obj(&self.model_at(self.model_ppm()), &path) {
             Ok(files) => self.say(t!("Saved {} files ({}). Keep them in the same folder.", files.len(), files.iter().filter_map(|f| f.file_name()).map(|n| n.to_string_lossy().into_owned()).collect::<Vec<_>>().join(", "))),
             Err(e) => self.say(t!("Could not save the 3D model: {e}")),
         }
@@ -275,4 +295,27 @@ mod tests {
         assert!(text.contains("mtllib 箱.mtl") && text.contains("usemtl outside") && text.contains("\nf "));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn 絵の細かさを上げると_同じ所に同じ色で_画素が増える() {
+        let mut app = App::new(&Initial::default());
+        app.new_now();
+        let low = app.model();
+        let high = app.model_at(300.0 / 25.4);
+        assert!(high.size[0] > low.size[0] * 2 && high.size[1] > low.size[1] * 2, "{:?} と {:?}", high.size, low.size);
+        assert_eq!(high.textures[0].len(), high.size[0] * high.size[1] * 4);
+        // 型の中ほど（UV 0.5, 0.5 付近）の色は、細かさが違っても同じ。
+        let at = |m: &Model, u: f32, v: f32| {
+            let (x, y) = (((m.size[0] as f32 - 1.0) * u) as usize, ((m.size[1] as f32 - 1.0) * v) as usize);
+            m.textures[0][(y * m.size[0] + x) * 4..][..3].to_vec()
+        };
+        for (u, v) in [(0.5, 0.5), (0.3, 0.6), (0.7, 0.4)] {
+            let (a, b) = (at(&low, u, v), at(&high, u, v));
+            assert!(a.iter().zip(&b).all(|(x, y)| (*x as i32 - *y as i32).abs() < 40), "{u},{v}: {a:?} と {b:?}");
+        }
+        // 上限を超えない。
+        let huge = app.model_at(10_000.0);
+        assert!(huge.size[0].max(huge.size[1]) <= MODEL_LONG);
+    }
 }
+

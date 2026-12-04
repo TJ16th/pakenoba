@@ -310,7 +310,6 @@
 	Background	背景
 	Save image…	画像を保存…
 	The frame in the middle shows what goes into the image.	中央の枠の中が、画像に入る範囲です。
-	Saves the closed box opening as a GIF animation you can put on a slide. It starts from the current angle. The size is set so the fully open box fits.	閉じた箱が開く動きを、GIF アニメーションで保存します。スライドに貼れます。向きは、いま見えている向きから始めます。大きさは、開けきった箱が収まるように合わせます。
 	Length	長さ
 	 s	 秒
 	Turn slightly while opening	開けながら、少し回り込む
@@ -2029,3 +2028,22 @@ blend	Color	カラー
 	"tune" could not be read: {e}	"tune" を読めませんでした: {e}
 	Image Trace is open in the window. Apply or cancel it first.	画面で画像トレースの欄が開いています。先に確定するか、取り消してください。
 	There is no trace preset named {name}. Use one of: {}	「{name}」というトレースのプリセットはありません。次のどれかを使ってください: {}
+	An animation at 20 frames per second that plays anywhere, even where video does not. Up to 256 colors, so gradients can band	20 コマ/秒のアニメーション。動画が再生できない所でも動きます。色は 256 色までなので、なめらかな濃淡に段が出ることがあります
+	Artwork detail	絵の細かさ
+	Copies of the box stand closed beside and behind it on a shelf; the front middle one opens	同じ箱を、閉じたまま横と奥に並べて棚に置きます。開くのは、手前の真ん中の箱です
+	Format	形式
+	H.264 video at 30 frames per second. Smooth colors and a small file; plays in PowerPoint, Keynote, browsers and social media	30 コマ/秒の H.264 の動画。色がなめらかで、ファイルが小さく、PowerPoint、Keynote、ブラウザー、SNS で再生できます
+	MP4	MP4
+	MP4 can be saved only on Windows. Save a GIF instead.	MP4 は Windows でだけ保存できます。GIF で保存してください。
+	MP4 video	MP4 動画
+	On a store shelf	店の棚に並べる
+	Rows back	奥へ
+	Saves the closed box opening as a video you can put on a slide. It starts from the current angle. The size is set so the fully open box fits.	閉じた箱が開く動きを、動画で保存します。スライドに貼れます。向きは、いま見えている向きから始めます。大きさは、開けきった箱が収まるように合わせます。
+	Shows the picture on screen, the same as it will be saved. Turn the box to change the angle	保存する絵と同じものを画面に出します。箱を回すと、向きを変えられます
+	Side by side	横に
+	The outside and inside artwork are each about {px} pixels on the long side. Higher is sharper in close-ups and renders, but the file is bigger.	表と裏の絵は、それぞれ長いほうが約 {px} 画素です。高いほど寄ったときやレンダリングでくっきりしますが、ファイルは大きくなります。
+	Screen (100 dpi)	画面と同じ（100 dpi）
+	MP4 / GIF	MP4 / GIF
+	Saves a 16:9 image (PNG) of the box on a store shelf, with copies standing beside and behind it. The shelf faces the side you look from; set the angle and size on the box in the middle.	店の棚に、同じ箱を横と奥に並べた 16:9 の画像（PNG）を保存します。棚は、見ている側を手前にして置きます。向きと大きさは、真ん中の箱で決めます。
+	The box in the middle shows only your box. Press Preview to see the shelf as it will be saved.	真ん中には箱だけが出ます。保存される棚の絵は「プレビュー」で確かめられます。
+	PNG · copies of the box on a shelf	PNG・箱を棚に並べる

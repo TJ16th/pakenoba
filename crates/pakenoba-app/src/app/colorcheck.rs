@@ -83,7 +83,7 @@ impl App {
         let (art, art_w, art_h) = if self.output.compare_3d {
             let Some(rs) = self.render_state.clone() else { return Err(t!("This PC cannot draw the box, so the image cannot be exported.").to_owned()) };
             let marks = self.clean_art(ctx, &rs);
-            let shot = self.render_box(&rs, shot_px, self.open, self.yaw, [1.0, 1.0, 1.0, 1.0], false);
+            let shot = self.render_box(&rs, shot_px, self.open, self.yaw, [1.0, 1.0, 1.0, 1.0], false, None);
             self.restore_marks(marks);
             (shot?, shot_px[0] as usize, shot_px[1] as usize)
         } else {

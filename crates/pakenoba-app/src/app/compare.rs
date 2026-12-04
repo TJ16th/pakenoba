@@ -193,7 +193,7 @@ impl App {
                 let kept_finishes = std::mem::replace(&mut self.finishes, view.finishes.clone());
                 let marks = self.clean_art(ctx, &rs);
                 let background = [1.0, 1.0, 1.0, 1.0];
-                let shot = self.render_box(&rs, shot_px, self.open, self.yaw, background, false);
+                let shot = self.render_box(&rs, shot_px, self.open, self.yaw, background, false, None);
                 self.restore_marks(marks);
                 self.decals = kept;
                 self.info = kept_info;

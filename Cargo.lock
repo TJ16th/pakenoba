@@ -3397,6 +3397,7 @@ dependencies = [
  "vectorcraft-text",
  "vectorcraft-trace",
  "vello_cpu",
+ "windows",
  "winresource",
  "zeroize",
  "zip",
