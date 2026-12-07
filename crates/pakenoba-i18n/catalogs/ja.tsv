@@ -1353,7 +1353,7 @@ blend	Color	カラー
 	Flat size: {:.0} × {:.0} mm, {} panels	展開図: {:.0} × {:.0} mm、パネル {} 枚
 	Fold of panel {}	パネル {} の折り線
 	Guessed angle	当てた角度
-	Import a dieline: {}	型の線のファイルを読む: {}
+	Import a dieline: {}	型を読み込む: {}
 	Lines	線
 	Make it a mountain fold	山折りにする
 	Make it a valley fold	谷折りにする
@@ -2104,9 +2104,9 @@ blend	Color	カラー
 	Could not read the PDF: {e}	PDF を読めませんでした: {e}
 	Could not read this Illustrator file. Save it with "Create PDF Compatible File" on, or save a PDF: {e}	この Illustrator のファイルを読めませんでした。「PDF 互換ファイルを作成」を入れて保存し直すか、PDF で保存してください: {e}
 	Dielines (DXF, PDF, AI)	型の線（DXF、PDF、AI）
-	Import a box type from a dieline file (DXF, PDF, AI)…	型の線のファイル（DXF、PDF、AI）から型を読む…
-	Import a dieline (DXF, or a print-ready PDF / Illustrator file)	型の線を読む（DXF、または印刷用の版下の PDF・Illustrator）
-	Import a dieline…	型の線を読む…
+	Import a box type from a dieline file (DXF, PDF, AI)…	型を読み込む（DXF、PDF、AI）…
+	Import a dieline (DXF, or a print-ready PDF / Illustrator file)	型を読み込む（DXF、または印刷用の版下の PDF・Illustrator）
+	Import a dieline…	型を読み込む…
 	Make a box type from a dieline file (DXF), or from print-ready artwork (PDF, Illustrator .ai) with cut and crease lines. You can also drop the file onto the window.	型の線のファイル（DXF）か、切り線と折り線の入った印刷用の版下（PDF、Illustrator の .ai）から、型を作ります。ファイルをウィンドウに落としても読めます。
 	No lines (strokes without a fill) were found. The dieline may be filled shapes or a picture.	線（塗りのない線）が見つかりませんでした。型の線が、塗りの図形か画像になっているのかもしれません。
 	Print-ready artwork (PDF, AI)	印刷用の版下（PDF、AI）
