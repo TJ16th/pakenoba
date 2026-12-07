@@ -904,8 +904,11 @@ impl App {
                     Some((dims, material)) => self.apply_dims(dims, material),
                     None => self.set_shape(sides),
                 }
+                if let Some(print) = self.pending_print.take() {
+                    self.lay_print_art(&print);
+                }
             }
-            Some(_) => (self.pending_shape, self.pending_dims) = (None, None),
+            Some(_) => (self.pending_shape, self.pending_dims, self.pending_print) = (None, None, None),
             None => {}
         }
     }

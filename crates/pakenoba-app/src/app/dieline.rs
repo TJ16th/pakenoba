@@ -23,12 +23,35 @@ pub(super) struct DielineImport {
     built: Result<(Template, ImportReport), String>,
     /// すでに読み込んだ型の読み方を変えているとき（角度は引き継ぐ）。
     editing: bool,
+    /// 印刷用の版下から読んだとき、その版下（絵柄を展開図の絵として敷くのに使う）。
+    print: Option<PrintArt>,
 }
+
+/// 印刷用の版下の、絵柄を敷くための元。
+#[derive(Clone)]
+pub(super) struct PrintArt {
+    name: String,
+    bytes: Arc<Vec<u8>>,
+    ai: bool,
+    /// 絵柄も敷くか（読み込みの欄のチェック）。
+    with_art: bool,
+    /// 型の線の外接する四角の左下（mm）。型紙の座標は、ここを原点にしている。
+    origin: [f32; 2],
+    /// まとまりの名前ごとの、決めた種類。
+    kinds: Vec<(String, pakenoba_core::dieline::LineKind)>,
+    mirror: bool,
+}
+
+/// 版下の絵柄のまわりに付ける、塗り足しの幅（mm）。
+const PRINT_BLEED: f32 = 3.0;
+
+/// 版下の絵柄を描く細かさ（dpi）。
+const PRINT_DPI: f32 = 300.0;
 
 impl DielineImport {
     fn new(name: String, bytes: Arc<Vec<u8>>, drawing: Drawing, settings: ImportSettings, editing: bool) -> DielineImport {
         let built = Template::imported(&drawing, &settings, 0.3);
-        DielineImport { name, bytes, drawing, settings, built, editing }
+        DielineImport { name, bytes, drawing, settings, built, editing, print: None }
     }
 
     fn rebuild(&mut self) {
@@ -113,7 +136,10 @@ impl App {
         }
         said.extend(print.notes);
         self.say(said.join(" "));
-        self.dieline_import = Some(DielineImport::new(name, dxf, drawing, settings, false));
+        let mut session = DielineImport::new(name.clone(), dxf, drawing, settings, false);
+        let origin = session.drawing.bounds().0;
+        session.print = Some(PrintArt { name, bytes: Arc::new(bytes.to_vec()), ai, with_art: true, origin, kinds: Vec::new(), mirror: false });
+        self.dieline_import = Some(session);
     }
 
     /// 読み込んだ型の読み方（線の分け方、単位、裏返し）を変える欄を開く。
@@ -181,6 +207,11 @@ impl App {
                         session.settings.folds.clear();
                         changed = true;
                     }
+                    if let Some(print) = &mut session.print {
+                        ui.add_space(6.0);
+                        ui.checkbox(&mut print.with_art, t!("Also lay the artwork of the file on the dieline"))
+                            .on_hover_text(t!("The picture of the print-ready file, without the cut and crease lines, becomes the dieline artwork (front of the sheet). It is drawn at 300 dpi with 3 mm of bleed."));
+                    }
                 });
                 ui.add_space(12.0);
                 // 右: プレビューと、結果。
@@ -222,6 +253,12 @@ impl App {
 
     /// 読み込みの欄で選んだ設定で、型にする。
     fn use_dieline(&mut self, session: DielineImport) {
+        // 版下の絵柄を敷くなら、決めた種類を覚えておく（型を替えたあとで描く）。
+        let print = session.print.clone().filter(|p| p.with_art).map(|mut p| {
+            p.kinds = session.drawing.groups.iter().zip(&session.settings.kinds).map(|(g, k)| (g.name.clone(), *k)).collect();
+            p.mirror = session.settings.mirror;
+            p
+        });
         let key = match dieline::register(&session.name, session.bytes, Some(session.settings)) {
             Ok(key) => key,
             Err(e) => return self.say(e),
@@ -231,11 +268,55 @@ impl App {
             // 柄が外れるので、先に確かめる。
             self.pending_shape = Some(IMPORTED);
             self.pending_dims = Some((dims, self.material));
+            self.pending_print = print;
             return;
         }
         let material = self.material;
         self.apply_dims(dims, material);
         self.fold_pick = None;
+        if let Some(print) = print {
+            self.lay_print_art(&print);
+        }
+    }
+
+    /// 版下の絵柄（型の線を消したもの）を、いまの型紙の範囲で描いて、展開図の絵（表）にする。型を替えたすぐあとに呼ぶ
+    /// （同じ「元に戻す」の 1 回に入る）。
+    pub(super) fn lay_print_art(&mut self, print: &PrintArt) {
+        if print.mirror {
+            return self.say(t!("The artwork was not laid, because the file is drawn from the inside."));
+        }
+        // 型紙は次の描画で作り直されるので、ここで先に作る（新しい型紙の範囲で描くため）。
+        self.rebuild_if_needed();
+        let (min, max) = (self.template.min, self.template.max);
+        let region = ([min[0] + print.origin[0] - PRINT_BLEED, min[1] + print.origin[1] - PRINT_BLEED], [max[0] + print.origin[0] + PRINT_BLEED, max[1] + print.origin[1] + PRINT_BLEED]);
+        let kinds = print.kinds.clone();
+        let kind_of = move |name: &str| kinds.iter().find(|(n, _)| n == name).map(|(_, k)| *k);
+        let svg = match super::dieline_pdf::artwork_svg(&print.bytes, print.ai, &kind_of, region) {
+            Ok(svg) => svg,
+            Err(e) => return self.say(t!("Could not lay the artwork of {}: {e}", print.name)),
+        };
+        let size = [region.1[0] - region.0[0], region.1[1] - region.0[1]];
+        let long = (size[0].max(size[1]) / 25.4 * PRINT_DPI).min(8000.0);
+        let (w, h, rgba) = match crate::vector::decode_svg_long(svg.as_bytes(), long) {
+            Ok(drawn) => drawn,
+            Err(e) => return self.say(t!("Could not lay the artwork of {}: {e}", print.name)),
+        };
+        // 解像度は、描いた画素の数と範囲（mm）から（塗り足しの幅が読み戻せるように）。
+        let dpi = w as f32 / size[0] * 25.4;
+        let blank = vec![0u8; w * h * 4];
+        let psd = match crate::art::build_psd(w, h, dpi, (t!("Artwork of the print-ready file"), rgba), Vec::new(), (t!("{guides} (cut lines, fold lines)", guides = pakenoba_i18n::tr(crate::art::GUIDE_LAYER_PREFIX)), blank), None) {
+            Ok(psd) => psd,
+            Err(e) => return self.say(t!("Could not lay the artwork of {}: {e}", print.name)),
+        };
+        let stem = std::path::Path::new(&print.name).file_stem().map_or_else(|| print.name.clone(), |s| s.to_string_lossy().into_owned());
+        let file = pakenoba_core::project::Asset::new(t!("{stem} artwork.psd"), psd, [0.0, 0.0], super::file::now_local());
+        match super::base::BaseArt::read(file, false, [self.sheet.w, self.sheet.h]) {
+            Ok(base) => {
+                self.set_base(0, Some(base), false);
+                self.say(t!("Laid the artwork of {} on the dieline (without the cut and crease lines). It is in the Layers panel as the dieline artwork.", print.name));
+            }
+            Err(e) => self.say(t!("Could not lay the artwork of {}: {e}", print.name)),
+        }
     }
 
     /// 型の画面の右: 読み込んだ型の情報と、紙の厚み、読み方。
@@ -375,6 +456,39 @@ fn preview(painter: &egui::Painter, rect: egui::Rect, session: &DielineImport) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 版下から型にすると_絵柄も展開図の絵として敷ける() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spikes/dielines/print/0215_layers.pdf");
+        let mut app = App::new(&super::super::Initial::default());
+        app.decals.clear();
+        app.open_dieline(&path);
+        let session = app.dieline_import.take().expect("the import window opens");
+        assert!(session.built.is_ok(), "{:?}", session.built.as_ref().err());
+        assert!(session.print.as_ref().is_some_and(|p| p.with_art));
+        app.use_dieline(session);
+        assert_eq!(app.dims.sides, IMPORTED);
+        let base = app.bases[0].as_ref().expect("the artwork is laid");
+        assert!(base.file.name.contains("0215_layers"), "{}", base.file.name);
+        // 塗り足し 3 mm のぶんが、読み戻せる。
+        assert!((base.pad - PRINT_BLEED).abs() < 0.5, "{}", base.pad);
+        // 絵の真ん中は、版下の真ん中のオレンジの四角（絵全体が描けている）。
+        let [w, h] = base.size;
+        let c = &base.source[((h / 2) * w + w / 2) * 4..][..4];
+        assert!(c[0] > 200 && c[1] < 120 && c[3] > 200, "{w}x{h} {c:?}");
+        let corner = &base.source[((h * 9 / 10) * w + w * 9 / 10) * 4..][..4];
+        assert!(corner[3] > 200, "右下も描けている {corner:?}");
+        // 1 回の Ctrl+Z で、型も絵も元に戻る。
+        app.undo();
+        assert!(app.bases[0].is_none());
+        assert_ne!(app.dims.sides, IMPORTED);
+        // 絵柄を敷かないこともできる。
+        app.open_dieline(&path);
+        let mut session = app.dieline_import.take().unwrap();
+        session.print.as_mut().unwrap().with_art = false;
+        app.use_dieline(session);
+        assert!(app.bases[0].is_none());
+    }
 
     #[test]
     fn imported_box_writes_the_lines_of_the_file() {

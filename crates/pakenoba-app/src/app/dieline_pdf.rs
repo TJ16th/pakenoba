@@ -88,11 +88,18 @@ impl Look {
 
 /// 版下を読む。`ai` は Illustrator のファイルか（色の扱いが少し違う）。
 pub(super) fn read_print(bytes: &[u8], ai: bool) -> Result<PrintDieline, String> {
+    let (walk, notes, _) = walk_print(bytes, ai, vectorcraft_pdf::TextAs::Text)?;
+    let (walk, kinds) = walk.classified();
+    Ok(walk.finish(kinds, notes).0)
+}
+
+/// 版下を読んで、線を集める。`text_as` は文字の読み方（絵柄を描くときは輪郭にする）。
+fn walk_print(bytes: &[u8], ai: bool, text_as: vectorcraft_pdf::TextAs) -> Result<(Walk, Vec<String>, vectorcraft_doc::Document), String> {
     let opts = vectorcraft_pdf::ImportOptions {
         pages: Some(vec![0]),
         max_pages: Some(1),
         crop: vectorcraft_pdf::CropTo::Media,
-        text_as: vectorcraft_pdf::TextAs::Text,
+        text_as,
         layers: true,
         uncalibrated_rgb: ai,
         ..Default::default()
@@ -119,7 +126,7 @@ pub(super) fn read_print(bytes: &[u8], ai: bool) -> Result<PrintDieline, String>
     if walk.paths.is_empty() {
         return Err(t!("No lines (strokes without a fill) were found. The dieline may be filled shapes or a picture.").to_owned());
     }
-    Ok(walk.finish(notes))
+    Ok((walk, notes, report.document))
 }
 
 /// 文書をたどって、線だけのパスを集める。
@@ -129,12 +136,16 @@ struct Walk {
     index: HashMap<String, usize>,
     /// まとまりの番号と、折れ線（pt、文書の座標）。
     paths: Vec<(usize, Vec<P2>)>,
+    /// 折れ線ごとの、元のオブジェクト（複合パスなら、その親）。絵柄を取り出すとき、型の線を消すのに使う。
+    owners: Vec<vectorcraft_doc::NodeId>,
+    /// まとまりが、型ではない「線の印」（見当合わせの色、型の外の線）か。絵柄にも入れない。
+    marks: Vec<bool>,
     art: usize,
 }
 
 impl Walk {
     /// `layer` はいちばん上のレイヤーの名前。`inherited` は、複合パスのように、子に見た目を渡す親の見た目。
-    fn node(&mut self, node: &Node, layer: &str, inherited: Option<&vectorcraft_doc::Appearance>) {
+    fn node(&mut self, node: &Node, layer: &str, inherited: Option<(&vectorcraft_doc::Appearance, vectorcraft_doc::NodeId)>) {
         match &node.kind {
             NodeKind::Layer { children, .. } => {
                 // いちばん上のレイヤーの名前で分ける（サブレイヤーは、親の名前のまま）。
@@ -157,7 +168,7 @@ impl Walk {
             }
             NodeKind::Compound { children, .. } => {
                 for child in children {
-                    self.node(child, layer, Some(&node.appearance));
+                    self.node(child, layer, Some((&node.appearance, node.id)));
                 }
             }
             NodeKind::Path { path, clipping, guide, .. } => {
@@ -165,7 +176,8 @@ impl Walk {
                     return;
                 }
                 let own = &node.appearance;
-                let look = if own.items.is_empty() { inherited.unwrap_or(own) } else { own };
+                let look = if own.items.is_empty() { inherited.map_or(&**own, |(a, _)| a) } else { &**own };
+                let owner = inherited.map_or(node.id, |(_, id)| id);
                 let filled = look.items.iter().any(|i| matches!(i, AppearanceItem::Fill(f) if f.visible && !matches!(f.paint, Paint::None)));
                 let stroke = look.items.iter().find_map(|i| match i {
                     AppearanceItem::Stroke(s) if s.visible && !matches!(s.paint, Paint::None) => Some(s),
@@ -191,12 +203,15 @@ impl Walk {
                 let dashed = stroke.dash.as_ref().is_some_and(|d| d.pattern.iter().any(|&v| v > 0.0) && d.pattern.len() >= 2);
                 let look = Look { layer: layer.to_owned(), ink, rgb: srgb(&color), color: describe(&color), dashed };
                 let key = look.key();
+                let registration = look.ink.as_deref().is_some_and(|i| kind_from_words(i) == Some(LineKind::Ignore) && (i.eq_ignore_ascii_case("all") || i.to_lowercase().contains("registration")));
                 let group = *self.index.entry(key).or_insert_with(|| {
                     self.looks.push(look);
+                    self.marks.push(registration);
                     self.looks.len() - 1
                 });
                 for line in flatten(&path.to_bezpath()) {
                     self.paths.push((group, line));
+                    self.owners.push(owner);
                 }
             }
             NodeKind::Text(_) | NodeKind::Image(_) => self.art += 1,
@@ -204,9 +219,14 @@ impl Walk {
         }
     }
 
-    fn finish(mut self, notes: Vec<String>) -> PrintDieline {
+    /// 種類を当て、型の外の線と内側の離れた形を分ける。
+    fn classified(mut self) -> (Walk, Vec<LineKind>) {
         let mut kinds = classify(&self.looks, &self.paths);
         self.split_outside(&mut kinds);
+        (self, kinds)
+    }
+
+    fn finish(self, kinds: Vec<LineKind>, notes: Vec<String>) -> (PrintDieline, Walk) {
         // mm にして、上を +Y に（PDF の読み込みは、上が -Y）。
         let paths: Vec<Path> = self.paths.iter().map(|(g, pts)| Path { group: *g, points: pts.iter().map(|p| [p[0] * PT_MM, -p[1] * PT_MM]).collect() }).collect();
         let groups = self
@@ -215,7 +235,8 @@ impl Walk {
             .enumerate()
             .map(|(i, look)| Group { name: look.name(), color: aci(kinds[i], look.rgb), count: self.paths.iter().filter(|(g, _)| *g == i).count(), guess: kinds[i] })
             .collect();
-        PrintDieline { drawing: Drawing { groups, paths, unit_mm: Some(1.0), skipped: self.art }, art: self.art, notes }
+        let art = self.art;
+        (PrintDieline { drawing: Drawing { groups, paths, unit_mm: Some(1.0), skipped: art }, art, notes }, self)
     }
 }
 
@@ -234,6 +255,7 @@ impl Walk {
                 let mut look = self.looks[g].clone();
                 look.layer = if look.layer.is_empty() { t!("outside the dieline").to_owned() } else { format!("{} · {}", look.layer, t!("outside the dieline")) };
                 self.looks.push(look);
+                self.marks.push(true);
                 kinds.push(LineKind::Ignore);
                 self.looks.len() - 1
             });
@@ -261,6 +283,7 @@ impl Walk {
             let mut look = self.looks[g].clone();
             look.layer = if look.layer.is_empty() { t!("separate shapes inside").to_owned() } else { format!("{} · {}", look.layer, t!("separate shapes inside")) };
             self.looks.push(look);
+            self.marks.push(false);
             kinds.push(LineKind::Cut);
             let new = self.looks.len() - 1;
             for i in apart {
@@ -543,6 +566,67 @@ pub(super) fn kinds_for(print: &PrintDieline, drawing: &Drawing) -> Vec<LineKind
         .collect()
 }
 
+// ---- 絵柄 ----
+
+/// 版下の絵柄を、型の線を消して、展開図の範囲の SVG にする。
+/// `kind_of` は、読み込みの欄で決めたまとまりの種類（まとまりの名前から。分からなければ None）。
+/// `region` は、型の線の座標（mm、上が +Y。`to_dxf` と同じ）での、描く範囲（左下と右上）。
+pub(super) fn artwork_svg(bytes: &[u8], ai: bool, kind_of: &dyn Fn(&str) -> Option<LineKind>, region: (P2, P2)) -> Result<String, String> {
+    let (walk, _, document) = walk_print(bytes, ai, vectorcraft_pdf::TextAs::Outlines)?;
+    let (walk, kinds) = walk.classified();
+    // 消すもの: 型の線（切り、折り、ミシン目）と、線の印（見当合わせの色、型の外の線）。
+    let erase: std::collections::HashSet<vectorcraft_doc::NodeId> = walk
+        .paths
+        .iter()
+        .zip(&walk.owners)
+        .filter(|((g, _), _)| {
+            let kind = kind_of(&dxf_name(&walk.looks[*g].name())).unwrap_or(kinds[*g]);
+            kind != LineKind::Ignore || walk.marks[*g]
+        })
+        .map(|(_, id)| *id)
+        .collect();
+    let mut doc = document;
+    let layers: Vec<std::sync::Arc<Node>> = doc.layers.iter().filter_map(|l| prune(l, &erase).map(std::sync::Arc::new)).collect();
+    doc.layers = layers;
+    let opts = vectorcraft_svg::ExportOptions { artboard: Some(0), object_ids: vectorcraft_svg::ObjectIds::Minimal, outline_text: true, ..Default::default() };
+    let svg = vectorcraft_svg::export(&doc, &opts);
+    // 描く範囲（pt、文書の座標。上が -Y なので、上の端は -上の値）。
+    let (lo, hi) = region;
+    let view = [lo[0] / PT_MM, -hi[1] / PT_MM, (hi[0] - lo[0]) / PT_MM, (hi[1] - lo[1]) / PT_MM];
+    Ok(reframe(&svg, view, [hi[0] - lo[0], hi[1] - lo[1]]))
+}
+
+/// オブジェクトの写しから、`erase` のものを除く（入れ物の中も）。
+fn prune(node: &Node, erase: &std::collections::HashSet<vectorcraft_doc::NodeId>) -> Option<Node> {
+    if erase.contains(&node.id) {
+        return None;
+    }
+    let mut out = node.clone();
+    let keep = |children: &Vec<std::sync::Arc<Node>>| children.iter().filter_map(|c| prune(c, erase).map(std::sync::Arc::new)).collect::<Vec<_>>();
+    match &mut out.kind {
+        NodeKind::Layer { children, .. } | NodeKind::Group { children, .. } => *children = keep(children),
+        _ => {}
+    }
+    Some(out)
+}
+
+/// SVG のいちばん外の要素の、見る範囲（viewBox、pt）と大きさ（mm）を替える。
+fn reframe(svg: &str, view: [f32; 4], size_mm: [f32; 2]) -> String {
+    let Some(start) = svg.find("<svg") else { return svg.to_owned() };
+    let Some(end) = svg[start..].find('>').map(|e| start + e) else { return svg.to_owned() };
+    let mut tag = svg[start..end].to_owned();
+    for attr in ["viewBox", "width", "height", "preserveAspectRatio"] {
+        if let Some(i) = tag.find(&format!(" {attr}=\"")) {
+            let rest = &tag[i + attr.len() + 3..];
+            if let Some(j) = rest.find('"') {
+                tag.replace_range(i..i + attr.len() + 4 + j, "");
+            }
+        }
+    }
+    tag.push_str(&format!(" viewBox=\"{:.3} {:.3} {:.3} {:.3}\" width=\"{:.3}mm\" height=\"{:.3}mm\" preserveAspectRatio=\"none\"", view[0], view[1], view[2], view[3], size_mm[0], size_mm[1]));
+    format!("{}{}{}", &svg[..start], tag, &svg[end..])
+}
+
 // ---- DXF に書く ----
 
 /// まとまりをレイヤーにした DXF（mm、ASCII）。今の DXF の読み込みで、同じまとまりに読める。
@@ -680,6 +764,50 @@ mod tests {
         assert!(!a.is_empty());
         let close = a.iter().filter(|p| b.iter().any(|q| (p.0 - q.0).abs() <= 1 && (p.1 - q.1).abs() <= 1)).count();
         assert!(close * 10 >= a.len() * 9, "{a:?}\n{b:?}");
+    }
+
+    #[test]
+    fn 絵柄は_型の線を消して_同じ向きで描く() {
+        let bytes = print("0215_spot.pdf");
+        let read = read_print(&bytes, false).unwrap();
+        let region = read.drawing.bounds();
+        let svg = artwork_svg(&bytes, false, &|_| None, region).unwrap();
+        let (w, h, rgba) = crate::vector::decode_svg_long(svg.as_bytes(), 1200.0).unwrap();
+        let size = [region.1[0] - region.0[0], region.1[1] - region.0[1]];
+        assert!(((w as f32 / h as f32) - size[0] / size[1]).abs() < 0.02, "{w}x{h} {size:?}");
+        let px = |x: f32, y: f32| {
+            // 型の座標（mm、上が +Y）から、絵の画素へ。
+            let (u, v) = ((x - region.0[0]) / size[0], (region.1[1] - y) / size[1]);
+            let i = ((v * h as f32) as usize).min(h - 1) * w + ((u * w as f32) as usize).min(w - 1);
+            [rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], rgba[i * 4 + 3]]
+        };
+        // 真ん中は、絵柄のオレンジの四角。
+        let c = px((region.0[0] + region.1[0]) / 2.0, (region.0[1] + region.1[1]) / 2.0);
+        assert!(c[0] > 200 && c[1] < 120 && c[3] > 200, "{c:?}");
+        // 文字（黒）は、真ん中の上にある（上下が逆なら下に出る）。
+        let dark = |y0: f32, y1: f32| {
+            let mut n = 0;
+            for k in 0..200 {
+                for j in 0..20 {
+                    let x = (region.0[0] + region.1[0]) / 2.0 - 12.0 + 30.0 * k as f32 / 200.0;
+                    let y = y0 + (y1 - y0) * j as f32 / 20.0;
+                    let p = px(x, y);
+                    if p[3] > 200 && p[0] < 60 && p[1] < 60 && p[2] < 60 {
+                        n += 1;
+                    }
+                }
+            }
+            n
+        };
+        let mid = (region.0[1] + region.1[1]) / 2.0;
+        let (above, below) = (dark(mid + 13.0, mid + 20.0), dark(mid - 20.0, mid - 13.0));
+        assert!(above > 20 && below == 0, "above {above} below {below}");
+        // 折り線の上（絵柄の塗りの中）は、折り線の色（緑）ではなく、絵柄の色。
+        let crease = read.drawing.groups.iter().position(|g| g.guess == LineKind::Crease).unwrap();
+        let path = read.drawing.paths.iter().filter(|p| p.group == crease).max_by(|a, b| dist(a.points[0], *a.points.last().unwrap()).total_cmp(&dist(b.points[0], *b.points.last().unwrap()))).unwrap();
+        let m = [(path.points[0][0] + path.points.last().unwrap()[0]) / 2.0, (path.points[0][1] + path.points.last().unwrap()[1]) / 2.0];
+        let p = px(m[0], m[1]);
+        assert!(!(p[1] > 150 && p[0] < 100), "折り線が残っている {p:?}");
     }
 
     #[test]

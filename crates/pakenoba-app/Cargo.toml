@@ -40,6 +40,8 @@ vectorcraft-text = { git = "https://github.com/storytold/vectorcraft", rev = "db
 vectorcraft-doc = { git = "https://github.com/storytold/vectorcraft", rev = "db9acab4da715945ea12c865e6ec54a5589588c9" }
 # 印刷用の版下（PDF と、PDF 互換の .ai）から型の線を読む。VectorCraft の PDF の読み込み（レイヤー、特色、破線をそのまま読む）。
 vectorcraft-pdf = { git = "https://github.com/storytold/vectorcraft", rev = "db9acab4da715945ea12c865e6ec54a5589588c9" }
+# 版下の絵柄を、型の線を消して SVG にする（展開図の絵として敷く）。
+vectorcraft-svg = { git = "https://github.com/storytold/vectorcraft", rev = "db9acab4da715945ea12c865e6ec54a5589588c9" }
 # アップデートを確かめる（GitHub の Releases）。PhotoCraft と同じ部品。MIT か Apache-2.0。
 craft-update = { git = "https://github.com/storytold/craft-libs", rev = "ba25ccd233934d1b2f74e3c0f235168bf5f13ef3", features = ["egui"] }
 # 色の管理（ICC）。入稿用の PDF の絵を CMYK にする。Rust だけで書かれ、CC0 の CMYK プロファイル（FOGRA39 に合わせたもの）を持つ。

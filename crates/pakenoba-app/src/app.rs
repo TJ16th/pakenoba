@@ -574,6 +574,8 @@ struct App {
     ecma_gallery: Option<ecma_gallery::Gallery>,
     /// 自分の型を選んで、型が変わるのを確かめているあいだの、寸法と紙。
     pending_dims: Option<(Dims, pakenoba_core::material::Material)>,
+    /// 型を替えるのを確かめている間の、あとで敷く版下の絵柄。
+    pending_print: Option<dieline::PrintArt>,
     /// 型の線のファイル（DXF）を読み込む欄。
     dieline_import: Option<dieline::DielineImport>,
     /// 読み込んだ型で、角度を直すために選んだ折り線（動くパネルの番号）。
@@ -856,6 +858,7 @@ impl App {
             pending_shape: None,
             ecma_gallery: None,
             pending_dims: None,
+            pending_print: None,
             dieline_import: None,
             fold_pick: None,
             tagger: Default::default(),

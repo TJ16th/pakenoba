@@ -2117,3 +2117,10 @@ blend	Color	カラー
 	outside the dieline	型の外の線
 	{} filled shape(s), picture(s) and text were left out as artwork.	塗りの図形、画像、文字の {} 個は、絵柄として読みませんでした。
 	separate shapes inside	内側の離れた形
+	Also lay the artwork of the file on the dieline	版下の絵柄も、展開図の絵として敷く
+	Artwork of the print-ready file	版下の絵柄
+	Could not lay the artwork of {}: {e}	{} の絵柄を敷けませんでした: {e}
+	Laid the artwork of {} on the dieline (without the cut and crease lines). It is in the Layers panel as the dieline artwork.	{} の絵柄を、型の線を消して展開図に敷きました。レイヤーの欄の「展開図の絵」にあります。
+	The artwork was not laid, because the file is drawn from the inside.	内側から見た図なので、絵柄は敷きませんでした。
+	The picture of the print-ready file, without the cut and crease lines, becomes the dieline artwork (front of the sheet). It is drawn at 300 dpi with 3 mm of bleed.	版下の絵を、切り線と折り線を消して、展開図の絵（紙の表）にします。300 dpi、塗り足し 3 mm で描きます。
+	{stem} artwork.psd	{stem} の絵柄.psd
