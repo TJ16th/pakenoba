@@ -24,6 +24,12 @@ opt-level = 3
 # egui も Craft 版にしたので（2026-12-01）、winit もそろえる。2026-12-07 に egui と winit だけを、craft-libs 3cf0d83 が使う版（egui 6efc317、winit 3fd7ae6）へ上げた。
 # craft-libs と vectorcraft は ba25ccd・db9acab のまま（新しい craft-libs は docking の作りが変わり、移すには dock.rs の書き直しが要る）。
 [patch.crates-io]
+# 版下の読み込み（vectorcraft-pdf → craft-pdf）は、Craft 版の hayro と krilla を前提にしている（vectorcraft db9acab の [patch] と同じ）。
+hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "d7c9632bfb3040cf45db394e7500cc93c81c49e0" }
+hayro-interpret = { git = "https://github.com/storytold/craft-libs", rev = "d7c9632bfb3040cf45db394e7500cc93c81c49e0" }
+hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "d7c9632bfb3040cf45db394e7500cc93c81c49e0" }
+krilla = { git = "https://github.com/storytold/craft-libs", rev = "d7c9632bfb3040cf45db394e7500cc93c81c49e0" }
+linesweeper = { git = "https://github.com/storytold/craft-libs", rev = "d7c9632bfb3040cf45db394e7500cc93c81c49e0" }
 # winit と egui は Craft のアプリと同じ版（craft-libs の [patch] と同じコミット。craft-ui の docking などが Craft 版の egui を前提にしている）。
 winit = { git = "https://github.com/storytold/winit.git", rev = "3fd7ae64762f82a73b78bd24f453f82c4291067d" }
 ecolor = { git = "https://github.com/storytold/egui.git", rev = "6efc317490d9aaac118cd7a2bc9471b0a2eca96d" }

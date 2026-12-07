@@ -64,7 +64,13 @@ fn kind_color(kind: LineKind) -> egui::Color32 {
 impl App {
     /// 「型の線のファイル（DXF）を読む…」。
     pub(super) fn choose_dieline(&mut self) {
-        if let Some(path) = rfd::FileDialog::new().set_title(t!("Import a dieline (DXF)")).add_filter("DXF", &["dxf", "DXF"]).pick_file() {
+        let exts = ["dxf", "DXF", "pdf", "PDF", "ai", "AI"];
+        let dialog = rfd::FileDialog::new()
+            .set_title(t!("Import a dieline (DXF, or a print-ready PDF / Illustrator file)"))
+            .add_filter(t!("Dielines (DXF, PDF, AI)"), &exts)
+            .add_filter("DXF", &["dxf", "DXF"])
+            .add_filter(t!("Print-ready artwork (PDF, AI)"), &["pdf", "PDF", "ai", "AI"]);
+        if let Some(path) = dialog.pick_file() {
             self.open_dieline(&path);
         }
     }
@@ -76,6 +82,9 @@ impl App {
             Ok(bytes) => Arc::new(bytes),
             Err(e) => return self.say(t!("Could not read {}: {e}", path.display())),
         };
+        if super::dieline_pdf::is_print_file(path) {
+            return self.open_print_dieline(name, &bytes, path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ai")));
+        }
         match dieline::read_dxf(&bytes) {
             Ok(drawing) => {
                 let settings = ImportSettings::guess(&drawing);
@@ -83,6 +92,28 @@ impl App {
             }
             Err(e) => self.say(t!("Could not read {name}: {e}")),
         }
+    }
+
+    /// 印刷用の版下（PDF、.ai）から型の線を読み、読み込みの欄を開く。線は DXF にして持つ（版下の絵柄は案件に入らない）。
+    fn open_print_dieline(&mut self, name: String, bytes: &[u8], ai: bool) {
+        let print = match super::dieline_pdf::read_print(bytes, ai) {
+            Ok(print) => print,
+            Err(e) => return self.say(t!("Could not read {name}: {e}")),
+        };
+        let dxf = Arc::new(super::dieline_pdf::to_dxf(&print.drawing));
+        let drawing = match dieline::read_dxf(&dxf) {
+            Ok(drawing) => drawing,
+            Err(e) => return self.say(t!("Could not read {name}: {e}")),
+        };
+        let mut settings = ImportSettings::guess(&drawing);
+        settings.kinds = super::dieline_pdf::kinds_for(&print, &drawing);
+        let mut said = vec![t!("Read the lines of {name}: {} group(s). Check that each group is the right kind.", drawing.groups.len()).to_owned()];
+        if print.art > 0 {
+            said.push(t!("{} filled shape(s), picture(s) and text were left out as artwork.", print.art).to_owned());
+        }
+        said.extend(print.notes);
+        self.say(said.join(" "));
+        self.dieline_import = Some(DielineImport::new(name, dxf, drawing, settings, false));
     }
 
     /// 読み込んだ型の読み方（線の分け方、単位、裏返し）を変える欄を開く。

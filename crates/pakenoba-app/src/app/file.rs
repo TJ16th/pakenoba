@@ -772,7 +772,7 @@ impl App {
             pick(ui, true, t!("Keep a version…"), "", FileAction::KeepVersion);
             ui.separator();
             pick(ui, !saving, t!("Import dieline artwork (PSD)…"), "", FileAction::ImportDieline);
-            pick(ui, !saving, t!("Import a box type from a dieline file (DXF)…"), "", FileAction::ImportDxf);
+            pick(ui, !saving, t!("Import a box type from a dieline file (DXF, PDF, AI)…"), "", FileAction::ImportDxf);
             self.export_items(ui);
             ui.separator();
             // 終了。保存していない変更があれば、閉じるときと同じく確かめる。

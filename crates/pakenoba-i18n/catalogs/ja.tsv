@@ -1353,7 +1353,6 @@ blend	Color	カラー
 	Flat size: {:.0} × {:.0} mm, {} panels	展開図: {:.0} × {:.0} mm、パネル {} 枚
 	Fold of panel {}	パネル {} の折り線
 	Guessed angle	当てた角度
-	Import a dieline (DXF)	型の線のファイル（DXF）を読む
 	Import a dieline: {}	型の線のファイルを読む: {}
 	Lines	線
 	Make it a mountain fold	山折りにする
@@ -1377,14 +1376,11 @@ blend	Color	カラー
 	{} line(s)	{} 本
 	{} panels, {} folds. Flat size {:.0} × {:.0} mm.	パネル {} 枚、折り線 {} 本。展開図 {:.0} × {:.0} mm。
 	{} piece(s) not joined by a fold were left out (waste, holes).	折り線でつながっていない {} か所を外しました（抜きかす、穴）。
-	Import a box type from a dieline file (DXF)…	型の線のファイル（DXF）から型を読む…
 	No cut lines were found. Choose which lines are cut lines.	切り線が見つかりません。どの線が切り線かを選んでください。
 	The cut lines do not close into a shape. Check that the outline has no gaps.	切り線が閉じた形になっていません。外形にすき間がないか確かめてください。
 	Dieline file	型の線のファイル
 	Folds	折り線
-	Import DXF…	DXF を読む…
 	Imported from a dieline file	型の線のファイルから読んだ型
-	Make a box type from a dieline file (DXF) with cut and crease lines. You can also drop the file onto the window.	切り線と折り線の入った型の線のファイル（DXF）から、型を作ります。ファイルをウィンドウに落としても読めます。
 	The dieline file of this project is missing	この案件の型の線のファイルがありません
 	Cut	切り線
 	Crease	折り線
@@ -2105,3 +2101,19 @@ blend	Color	カラー
 	Up is measured from the upper shelf board	「上」は、上の段の棚板から測ります
 	Upper shelf	上の段
 	Variant	バリエーション
+	Could not read the PDF: {e}	PDF を読めませんでした: {e}
+	Could not read this Illustrator file. Save it with "Create PDF Compatible File" on, or save a PDF: {e}	この Illustrator のファイルを読めませんでした。「PDF 互換ファイルを作成」を入れて保存し直すか、PDF で保存してください: {e}
+	Dielines (DXF, PDF, AI)	型の線（DXF、PDF、AI）
+	Import a box type from a dieline file (DXF, PDF, AI)…	型の線のファイル（DXF、PDF、AI）から型を読む…
+	Import a dieline (DXF, or a print-ready PDF / Illustrator file)	型の線を読む（DXF、または印刷用の版下の PDF・Illustrator）
+	Import a dieline…	型の線を読む…
+	Make a box type from a dieline file (DXF), or from print-ready artwork (PDF, Illustrator .ai) with cut and crease lines. You can also drop the file onto the window.	型の線のファイル（DXF）か、切り線と折り線の入った印刷用の版下（PDF、Illustrator の .ai）から、型を作ります。ファイルをウィンドウに落としても読めます。
+	No lines (strokes without a fill) were found. The dieline may be filled shapes or a picture.	線（塗りのない線）が見つかりませんでした。型の線が、塗りの図形か画像になっているのかもしれません。
+	Print-ready artwork (PDF, AI)	印刷用の版下（PDF、AI）
+	Read the lines of {name}: {} group(s). Check that each group is the right kind.	{name} の線を読みました（{} まとまり）。まとまりごとの種類が合っているか確かめてください。
+	The file has {pages} pages; only the first page was read.	ファイルは {pages} ページあります。1 ページ目だけを読みました。
+	This Illustrator file was saved without its PDF part. Save it again with "Create PDF Compatible File" on.	この Illustrator のファイルは、PDF の部分なしで保存されています。「PDF 互換ファイルを作成」を入れて保存し直してください。
+	dashed	破線
+	outside the dieline	型の外の線
+	{} filled shape(s), picture(s) and text were left out as artwork.	塗りの図形、画像、文字の {} 個は、絵柄として読みませんでした。
+	separate shapes inside	内側の離れた形

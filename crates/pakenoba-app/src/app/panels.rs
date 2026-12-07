@@ -658,7 +658,7 @@ impl App {
                     let _ = ui.selectable_label(true, name).on_hover_text(t!("Imported from a dieline file"));
                 }
                 ui.add_space(4.0);
-                if ui.button(t!("Import DXF…")).on_hover_text(t!("Make a box type from a dieline file (DXF) with cut and crease lines. You can also drop the file onto the window.")).clicked() {
+                if ui.button(t!("Import a dieline…")).on_hover_text(t!("Make a box type from a dieline file (DXF), or from print-ready artwork (PDF, Illustrator .ai) with cut and crease lines. You can also drop the file onto the window.")).clicked() {
                     self.choose_dieline();
                 }
             }));

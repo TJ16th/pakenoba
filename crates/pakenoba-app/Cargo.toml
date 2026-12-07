@@ -38,6 +38,8 @@ vectorcraft-trace = { git = "https://github.com/storytold/vectorcraft", rev = "d
 # 文字の組版（字形の組み合わせ、和文組版、縦書き、字形の輪郭）。VectorCraft の文字の部品を、trace と同じコミットで使う。同梱フォントは入れない。
 vectorcraft-text = { git = "https://github.com/storytold/vectorcraft", rev = "db9acab4da715945ea12c865e6ec54a5589588c9", default-features = false }
 vectorcraft-doc = { git = "https://github.com/storytold/vectorcraft", rev = "db9acab4da715945ea12c865e6ec54a5589588c9" }
+# 印刷用の版下（PDF と、PDF 互換の .ai）から型の線を読む。VectorCraft の PDF の読み込み（レイヤー、特色、破線をそのまま読む）。
+vectorcraft-pdf = { git = "https://github.com/storytold/vectorcraft", rev = "db9acab4da715945ea12c865e6ec54a5589588c9" }
 # アップデートを確かめる（GitHub の Releases）。PhotoCraft と同じ部品。MIT か Apache-2.0。
 craft-update = { git = "https://github.com/storytold/craft-libs", rev = "ba25ccd233934d1b2f74e3c0f235168bf5f13ef3", features = ["egui"] }
 # 色の管理（ICC）。入稿用の PDF の絵を CMYK にする。Rust だけで書かれ、CC0 の CMYK プロファイル（FOGRA39 に合わせたもの）を持つ。

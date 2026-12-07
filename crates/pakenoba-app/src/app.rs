@@ -38,6 +38,7 @@ mod typing;
 mod shapes;
 mod my_shapes;
 mod dieline;
+mod dieline_pdf;
 mod ecma;
 mod ecma_gallery;
 mod local_ai;
@@ -1006,7 +1007,7 @@ impl App {
         // 起動したときの状態は、保存してある状態として扱う（何もしていないのに「未保存」と出さない）。
         app.mark_saved();
         for (n, path) in initial.project.iter().enumerate() {
-            if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dxf")) {
+            if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dxf") || e.eq_ignore_ascii_case("ai") || e.eq_ignore_ascii_case("pdf")) {
                 // 型の線のファイルは、読み込みの欄を開く。
                 app.home = false;
                 app.workspace = Workspace::Shape;
@@ -1869,8 +1870,8 @@ impl App {
             let dieline = ext.as_deref() == Some("psd") && std::fs::read(path).is_ok_and(|bytes| crate::art::psd_is_dieline(&bytes));
             if ext.as_deref() == Some(project::EXTENSION) {
                 self.request_open(Some(path.clone()));
-            } else if ext.as_deref() == Some("dxf") {
-                // 型の線のファイルは、型として読み込む。
+            } else if matches!(ext.as_deref(), Some("dxf" | "ai" | "pdf")) {
+                // 型の線のファイルと、印刷用の版下（PDF、.ai）は、型として読み込む。
                 self.open_dieline(path);
             } else if dieline || !is_image(path) {
                 self.open_psd(path);
