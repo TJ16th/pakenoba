@@ -630,7 +630,7 @@ mod tests {
 
     #[test]
     fn obj_と_mtl_の色を読む() {
-        let dir = std::env::temp_dir().join(format!("pakenoba-obj-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("pakenoba-scene-obj-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.mtl"), "newmtl red\nKd 0.8 0.1 0.1\nNs 200\n").unwrap();
         let obj = "mtllib a.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl red\nf 1/1 2/2 3/3\n";
