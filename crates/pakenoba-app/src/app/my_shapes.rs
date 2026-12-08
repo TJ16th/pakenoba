@@ -48,6 +48,8 @@ fn dieline_preset(key: u64) -> Option<DielinePreset> {
         mirror: src.settings.mirror,
         lines: src.drawing.groups.iter().zip(&src.settings.kinds).map(|(g, k)| (g.name.clone(), k.key().to_owned())).collect(),
         folds: src.settings.folds.iter().map(|(p, a)| (p.to_string(), *a)).collect(),
+        base: src.settings.base,
+        roles: src.settings.roles.iter().map(super::settings::RolePreset::of).collect(),
     })
 }
 
@@ -65,6 +67,8 @@ fn load_dieline(preset: &DielinePreset, folder: &std::path::Path) -> Result<u64,
         }
     }
     settings.folds = preset.folds.iter().filter_map(|(p, a)| Some((p.parse().ok()?, *a))).collect();
+    settings.base = preset.base;
+    settings.roles = preset.roles.iter().filter_map(super::settings::RolePreset::role).collect();
     dieline::register(&preset.name, bytes, Some(settings))
 }
 

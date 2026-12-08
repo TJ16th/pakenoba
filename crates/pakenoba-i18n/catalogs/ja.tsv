@@ -1348,7 +1348,6 @@ blend	Color	カラー
 	Binary DXF files are not supported. Save it as an ASCII (text) DXF.	バイナリ形式の DXF は読めません。ASCII（テキスト）形式の DXF で保存し直してください。
 	Change how the file is read…	読み方を変える…
 	Choose what each layer of the file is.	ファイルのレイヤーごとに、どの線かを選びます。
-	Click a panel of the box to choose its fold.	箱の面をクリックすると、その面の折り線を選べます。
 	Drawn from the inside (flip left and right)	内側から見た図（左右を裏返す）
 	Flat size: {:.0} × {:.0} mm, {} panels	展開図: {:.0} × {:.0} mm、パネル {} 枚
 	Fold of panel {}	パネル {} の折り線
@@ -2124,3 +2123,21 @@ blend	Color	カラー
 	The artwork was not laid, because the file is drawn from the inside.	内側から見た図なので、絵柄は敷きませんでした。
 	The picture of the print-ready file, without the cut and crease lines, becomes the dieline artwork (front of the sheet). It is drawn at 300 dpi with 3 mm of bleed.	版下の絵を、切り線と折り線を消して、展開図の絵（紙の表）にします。300 dpi、塗り足し 3 mm で描きます。
 	{stem} artwork.psd	{stem} の絵柄.psd
+	A tuck makes the panel it hangs from a lid that opens. Choose the glue flap and the panel it is glued to if the glue flap shows on the outside.	差し込みにすると、そのつながる先の面がフタになり、開けられます。のりしろが外に出るときは、のりしろと貼る相手の面を選んでください。
+	Also the other folds on the same line ({})	同じ線の上のほかの折りも（{} 本）
+	Auto ({})	自動（{}）
+	Build the box from this panel	この面を底にして組み立てる
+	Click a panel of the box to choose it.	箱の面をクリックすると、その面を選べます。
+	Click the panel the glue flap is glued to.	のりしろを貼る相手の面を、クリックしてください。
+	Face	面
+	Flap	フラップ
+	Glue flap	のりしろ
+	Glue flap…	のりしろ…
+	Makes this panel the base (for example, the bottom of a mailer box). The fold angles you set are cleared.	この面を土台にして組み立てます（たとえば、N式の箱の底）。決めた折りの角度は外れます。
+	Panel {}	パネル {}
+	Panels along one long crease fold by the same angle	1 本の長い折り線に沿ったパネルを、同じ角度で折ります
+	Put the base and roles back to the guess	底と役割を、推測に戻す
+	Role	役割
+	Then click the panel it is glued to	続けて、貼る相手の面をクリックします
+	This panel is the base the box is built from.	この面を土台にして組み立てています。
+	Tuck	差し込み

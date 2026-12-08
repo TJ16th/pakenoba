@@ -30,12 +30,41 @@ pub struct ImportSettings {
     pub mirror: bool,
     /// 折り線ごとに決めた角度（度）。キーは、折ったときに動くパネルの番号。負なら山折り。
     pub folds: BTreeMap<usize, f32>,
+    /// 底（組み立ての土台）にするパネルの中の点（型紙の座標、mm）。決めなければ、いちばん大きなパネル。
+    pub base: Option<P2>,
+    /// 手で決めたパネルの役割（パネルの中の点と、役割）。点はパネルの番号が変わっても同じパネルを指す。
+    pub roles: Vec<(P2, PanelRole)>,
+}
+
+/// 手で決めるパネルの役割。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PanelRole {
+    /// 箱の面（側面、フタ、底）。
+    Face,
+    /// 小さいフラップ（ダストフラップ、耳）。
+    Flap,
+    /// 差し込み。親のパネルがフタになり、開け口になる。
+    Tuck,
+    /// のりしろ。`to` は貼る相手のパネルの中の点。
+    Glue { to: P2 },
+}
+
+impl PanelRole {
+    /// 保存に使う名前。
+    pub fn key(&self) -> &'static str {
+        match self {
+            PanelRole::Face => "face",
+            PanelRole::Flap => "flap",
+            PanelRole::Tuck => "tuck",
+            PanelRole::Glue { .. } => "glue",
+        }
+    }
 }
 
 impl ImportSettings {
     /// ファイルから当てた、はじめの設定。
     pub fn guess(drawing: &Drawing) -> ImportSettings {
-        ImportSettings { kinds: drawing.groups.iter().map(|g| g.guess).collect(), unit_mm: drawing.guess_unit_mm(), mirror: false, folds: BTreeMap::new() }
+        ImportSettings { kinds: drawing.groups.iter().map(|g| g.guess).collect(), unit_mm: drawing.guess_unit_mm(), mirror: false, folds: BTreeMap::new(), base: None, roles: Vec::new() }
     }
 }
 
@@ -457,7 +486,11 @@ impl Template {
 
         // 根は、いちばん大きなパネル。長い折り線から順に、木を広げる。
         let largest = (0..outlines.len()).max_by(|&a, &b| areas[a].total_cmp(&areas[b])).unwrap();
-        let root = root.map(place).and_then(|p| (0..outlines.len()).find(|&i| super::inside(&outlines[i], p))).unwrap_or(largest);
+        // 点を含むパネル（なければ、点にいちばん近い重心のパネル）。
+        let panel_at = |p: P2| -> Option<usize> {
+            (0..outlines.len()).find(|&i| super::inside(&outlines[i], p)).or_else(|| (0..outlines.len()).min_by(|&a, &b| len(sub(centroid(&outlines[a]), p)).total_cmp(&len(sub(centroid(&outlines[b]), p)))))
+        };
+        let root = root.map(place).or(settings.base).and_then(panel_at).unwrap_or(largest);
         let mut parent: Vec<Option<(usize, usize)>> = vec![None; outlines.len()];
         let mut reached = vec![false; outlines.len()];
         reached[root] = true;
@@ -537,6 +570,20 @@ impl Template {
                 }
             }
         }
+        // 手で決めた役割。のりしろを決めれば、それと貼る相手を使う。のりしろだったパネルにほかの役割を決めれば、のりしろをやめる。
+        let chosen: HashMap<usize, PanelRole> = settings.roles.iter().filter_map(|&(p, role)| Some((panel_at(p)?, role))).collect();
+        for (&i, role) in &chosen {
+            match *role {
+                PanelRole::Glue { to } => {
+                    if let Some(j) = panel_at(to).filter(|&j| j != i) {
+                        tab = Some(i);
+                        partner = Some(j);
+                    }
+                }
+                _ if tab == Some(i) => (tab, partner) = (None, None),
+                _ => {}
+            }
+        }
         let walls = chain.len() - usize::from(tab.is_some());
         // 閉じた筒なら、側面の数で一周を割る。
         let wall_angle = if tab.is_some() && walls >= 3 { std::f32::consts::TAU / walls as f32 } else { std::f32::consts::FRAC_PI_2 };
@@ -570,6 +617,14 @@ impl Template {
             });
             let role = if Some(i) == tab {
                 Role::GlueTab
+            } else if let Some(role) = chosen.get(&i) {
+                match role {
+                    PanelRole::Face => Role::Face,
+                    PanelRole::Flap => Role::Flap,
+                    PanelRole::Tuck => Role::Tuck,
+                    // 貼る相手が見つからなかったのりしろは、フラップとして扱う。
+                    PanelRole::Glue { .. } => Role::Flap,
+                }
             } else if chain.contains(&i) {
                 Role::Face
             } else {
@@ -615,8 +670,11 @@ impl Template {
             let centers: Vec<f32> = panels.iter().map(|p| dot(centroid(&p.outline), dir)).collect();
             let along = |n: usize| centers[n];
             let middle = chain.iter().map(|&i| dot(centroid(&outlines[i]), dir)).sum::<f32>() / chain.len() as f32;
+            // 手で差し込みに決めたパネルの親は、段にかかわらずフタにする。
+            let forced: Vec<usize> = chosen.iter().filter(|(_, r)| matches!(r, PanelRole::Tuck)).filter_map(|(&i, _)| parent[i].map(|(p, _)| index_of[&p])).collect();
             for n in 0..panels.len() {
-                if level[sorted[n]] != 1 || panels[n].role != Role::Face {
+                let lid = forced.contains(&n) || (level[sorted[n]] == 1 && panels[n].role == Role::Face);
+                if !lid {
                     continue;
                 }
                 let Some(tuck) = (0..panels.len()).find(|&c| panels[c].role == Role::Tuck && panels[c].hinge.as_ref().is_some_and(|h| h.parent == n)) else { continue };
@@ -764,6 +822,38 @@ mod tests {
     }
 
     #[test]
+    fn 底と役割を手で決められる() {
+        let drawing = tube();
+        // 型紙の座標は、いちばん下（下のフタの端 y = -60）を 0 にする。
+        let at = |x: f32, y: f32| [x, y + 60.0];
+        let mut settings = ImportSettings::guess(&drawing);
+        // のりしろをやめる。
+        settings.roles = vec![(at(7.0, 75.0), PanelRole::Face)];
+        let (tpl, report) = Template::imported(&drawing, &settings, 0.5).unwrap();
+        assert!(!report.glued && tpl.glued.is_empty());
+        assert!(tpl.panels.iter().all(|p| p.role != Role::GlueTab));
+        // のりしろを決め直す（貼る相手は、いちばん右の面）。
+        settings.roles = vec![(at(7.0, 75.0), PanelRole::Glue { to: at(285.0, 75.0) })];
+        let (tpl, _) = Template::imported(&drawing, &settings, 0.5).unwrap();
+        let (tab, partner) = tpl.glued[0];
+        assert_eq!(tpl.panels[tab].role, Role::GlueTab);
+        assert!(super::super::inside(&tpl.panels[partner].outline, at(285.0, 75.0)));
+        // 上のフタを差し込みにすると、その親（側面）がフタになって開け口ができる。
+        settings.roles = vec![(at(205.0, 180.0), PanelRole::Tuck)];
+        let (tpl, _) = Template::imported(&drawing, &settings, 0.5).unwrap();
+        let tuck = tpl.panels.iter().position(|p| super::super::inside(&p.outline, at(205.0, 180.0))).unwrap();
+        assert_eq!(tpl.panels[tuck].role, Role::Tuck);
+        let lid = tpl.panels[tuck].hinge.as_ref().unwrap().parent;
+        assert!(tpl.openings.iter().any(|o| o.lid == lid), "{:?}", tpl.openings);
+        // 底を決めると、そのパネルが根（0 番）になる。
+        settings.roles.clear();
+        settings.base = Some(at(45.0, 75.0));
+        let (tpl, _) = Template::imported(&drawing, &settings, 0.5).unwrap();
+        assert!(super::super::inside(&tpl.panels[0].outline, at(45.0, 75.0)));
+        assert!(tpl.panels[0].hinge.is_none());
+    }
+
+    #[test]
     fn no_cut_lines_is_an_error() {
         let drawing = tube();
         let settings = ImportSettings { kinds: vec![LineKind::Crease; 3], ..ImportSettings::guess(&drawing) };
@@ -815,5 +905,30 @@ mod samples {
                 Err(e) => println!("{:28} ERROR {e}", f.file_name().unwrap().to_string_lossy()),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod mailer {
+    use super::*;
+
+    /// N 式の箱（FEFCO 0427）は、フタと差し込みも筒の並びに見えるので、開け口を当てられない。
+    /// 差し込みを手で決めると、フタが開くようになる。
+    #[test]
+    fn n式の箱は_差し込みを決めると開け口ができる() {
+        let bytes = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spikes/dielines/pacxio/0427_dieline.dxf")).unwrap();
+        let d = crate::dieline::read_dxf(&bytes).unwrap();
+        let mut s = ImportSettings::guess(&d);
+        let (tpl, _) = Template::imported(&d, &s, 0.5).unwrap();
+        assert!(tpl.openings.is_empty());
+        // フタの先（いちばん上の、細長いパネル）を差し込みに。
+        let tuck = tpl.panels.iter().enumerate().filter(|(_, p)| p.hinge.is_some()).max_by(|a, b| centroid(&a.1.outline)[1].total_cmp(&centroid(&b.1.outline)[1]).then(signed_area(&a.1.outline).total_cmp(&signed_area(&b.1.outline)))).map(|(i, _)| i).unwrap();
+        let at = centroid(&tpl.panels[tuck].outline);
+        s.roles = vec![(at, PanelRole::Tuck)];
+        let (tpl, _) = Template::imported(&d, &s, 0.5).unwrap();
+        let tuck = tpl.panels.iter().position(|p| super::super::inside(&p.outline, at)).unwrap();
+        assert_eq!(tpl.panels[tuck].role, Role::Tuck);
+        let lid = tpl.panels[tuck].hinge.as_ref().unwrap().parent;
+        assert!(tpl.openings.iter().any(|o| o.lid == lid), "{:?}", tpl.openings);
     }
 }

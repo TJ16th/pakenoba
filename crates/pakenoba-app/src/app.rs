@@ -580,6 +580,8 @@ struct App {
     dieline_import: Option<dieline::DielineImport>,
     /// 読み込んだ型で、角度を直すために選んだ折り線（動くパネルの番号）。
     fold_pick: Option<usize>,
+    /// 選んだパネルを、のりしろにして、貼る相手を立体の上で選んでいるところ。
+    glue_pick: bool,
     /// 手元の AI（Ollama）で、素材に名前とタグを付ける。
     tagger: local_ai::Tagger,
     /// 自分の型として残すときの名前の欄。
@@ -861,6 +863,7 @@ impl App {
             pending_print: None,
             dieline_import: None,
             fold_pick: None,
+            glue_pick: false,
             tagger: Default::default(),
             shape_preset_name: String::new(),
             keep_decals: false,

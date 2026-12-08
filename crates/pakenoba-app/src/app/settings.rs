@@ -153,6 +153,43 @@ pub(crate) struct DielinePreset {
     /// 角度を決めた折り線（動くパネルの番号を文字にしたもの → 度）。
     #[serde(default)]
     pub folds: std::collections::BTreeMap<String, f32>,
+    /// 底にするパネルの中の点（型紙の座標、mm）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<[f32; 2]>,
+    /// 手で決めたパネルの役割。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<RolePreset>,
+}
+
+/// 手で決めたパネルの役割（`face`、`flap`、`tuck`、`glue`）。
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub(crate) struct RolePreset {
+    pub at: [f32; 2],
+    pub role: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<[f32; 2]>,
+}
+
+impl RolePreset {
+    pub fn of(&(at, role): &([f32; 2], pakenoba_core::template::PanelRole)) -> RolePreset {
+        let to = match role {
+            pakenoba_core::template::PanelRole::Glue { to } => Some(to),
+            _ => None,
+        };
+        RolePreset { at, role: role.key().to_owned(), to }
+    }
+
+    pub fn role(&self) -> Option<([f32; 2], pakenoba_core::template::PanelRole)> {
+        use pakenoba_core::template::PanelRole;
+        let role = match self.role.as_str() {
+            "face" => PanelRole::Face,
+            "flap" => PanelRole::Flap,
+            "tuck" => PanelRole::Tuck,
+            "glue" => PanelRole::Glue { to: self.to? },
+            _ => return None,
+        };
+        Some((self.at, role))
+    }
 }
 
 /// 箱開け動画の動きのプリセット。デザインを変えても、同じ見せ方で書き出すため。

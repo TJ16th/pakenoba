@@ -14,7 +14,7 @@ use crate::math::{Affine, V3, add, cross, dot, normalize, rotate, scale, sub};
 
 mod imported;
 mod library;
-pub use imported::{FoldInfo, ImportReport, ImportSettings};
+pub use imported::{FoldInfo, ImportReport, ImportSettings, PanelRole};
 pub use library::{PillowSize, TuckFlaps, pillow_straight_height};
 
 pub type P2 = [f32; 2];
@@ -433,7 +433,7 @@ fn ccw(mut points: Vec<P2>) -> Vec<P2> {
     points
 }
 
-fn centroid(points: &[P2]) -> P2 {
+pub fn centroid(points: &[P2]) -> P2 {
     let n = points.len() as f32;
     [points.iter().map(|p| p[0]).sum::<f32>() / n, points.iter().map(|p| p[1]).sum::<f32>() / n]
 }

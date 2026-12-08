@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use eframe::egui;
 use pakenoba_core::dieline::{self, Drawing, LineKind};
-use pakenoba_core::template::{ImportReport, ImportSettings, Role, Template};
+use pakenoba_core::template::{FoldInfo, ImportReport, ImportSettings, P2, PanelRole, Role, Template};
 use pakenoba_i18n::t;
 
 use super::{App, Dims, IMPORTED, theme};
@@ -205,6 +205,8 @@ impl App {
                     if ui.checkbox(&mut session.settings.mirror, t!("Drawn from the inside (flip left and right)")).on_hover_text(t!("Turn this on if the file shows the unprinted side of the sheet.")).changed() {
                         // 裏返すと、パネルの並びが変わるので、決めた角度は外す。
                         session.settings.folds.clear();
+                        session.settings.base = None;
+                        session.settings.roles.clear();
                         changed = true;
                     }
                     if let Some(print) = &mut session.print {
@@ -339,43 +341,108 @@ impl App {
         }
     }
 
-    /// 型の画面の右: 折り線の角度。
+    /// 型の画面の右: 選んだパネルの役割と底、折り線の角度。
     pub(super) fn fold_settings(&mut self, ui: &mut egui::Ui) {
         let Some(src) = dieline::source(self.dims.dieline) else { return };
-        let report = match Template::imported(&src.drawing, &src.settings, self.dims.t) {
-            Ok((_, report)) => report,
+        let (tpl, report) = match Template::imported(&src.drawing, &src.settings, self.dims.t) {
+            Ok(built) => built,
             Err(e) => {
                 ui.colored_label(theme::BAD, e);
                 return;
             }
         };
-        ui.small(egui::RichText::new(t!("Click a panel of the box to choose its fold.")).color(theme::MUTED));
-        let mut settings = src.settings.clone();
-        let picked = self.fold_pick.and_then(|p| report.folds.iter().find(|f| f.panel == p).cloned());
-        if let Some(fold) = &picked {
-            ui.add_space(2.0);
-            ui.label(egui::RichText::new(t!("Fold of panel {}", fold.panel + 1)).strong());
-            let mut angle = fold.angle;
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(t!("Angle")).color(theme::MUTED));
-                ui.add(egui::Slider::new(&mut angle, -180.0..=180.0).step_by(1.0).suffix("°"));
-            });
-            ui.horizontal(|ui| {
-                if ui.small_button(if angle >= 0.0 { t!("Make it a mountain fold") } else { t!("Make it a valley fold") }).clicked() {
-                    angle = -angle;
-                }
-                if ui.add_enabled((angle - fold.guessed).abs() > 1e-3, egui::Button::new(t!("Guessed angle")).small()).on_hover_text(t!("{:.0}°", fold.guessed)).clicked() {
-                    angle = fold.guessed;
-                }
-            });
-            if (angle - fold.angle).abs() > 1e-4 {
-                if (angle - fold.guessed).abs() < 1e-4 {
-                    settings.folds.remove(&fold.panel);
-                } else {
-                    settings.folds.insert(fold.panel, angle);
-                }
+        if self.glue_pick {
+            ui.colored_label(theme::ACCENT, t!("Click the panel the glue flap is glued to."));
+            if ui.small_button(t!("Cancel")).clicked() {
+                self.glue_pick = false;
             }
-            ui.small(egui::RichText::new(t!("A positive angle folds toward the inside (valley), a negative one toward the outside (mountain).")).color(theme::FAINT));
+        } else {
+            ui.small(egui::RichText::new(t!("Click a panel of the box to choose it.")).color(theme::MUTED));
+        }
+        let mut settings = src.settings.clone();
+        let mut pick_after = None;
+        if let Some(p) = self.fold_pick.filter(|&p| p < tpl.panels.len()) {
+            let panel = &tpl.panels[p];
+            ui.add_space(2.0);
+            ui.label(egui::RichText::new(t!("Panel {}", p + 1)).strong());
+            // 役割。
+            let point = panel_point(&panel.outline);
+            let chosen = settings.roles.iter().find(|(at, _)| pakenoba_core::template::inside(&panel.outline, *at)).map(|(_, r)| *r);
+            let now = match panel.role {
+                Role::Face => t!("Face"),
+                Role::Flap => t!("Flap"),
+                Role::Tuck => t!("Tuck"),
+                Role::GlueTab => t!("Glue flap"),
+                _ => t!("Other"),
+            };
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(t!("Role")).color(theme::MUTED));
+                let label = if chosen.is_some() { now.to_owned() } else { t!("Auto ({})", now).to_owned() };
+                egui::ComboBox::from_id_salt("panel-role").selected_text(label).show_ui(ui, |ui| {
+                    let mut set = |role: Option<PanelRole>| {
+                        settings.roles.retain(|(at, _)| !pakenoba_core::template::inside(&panel.outline, *at));
+                        if let Some(role) = role {
+                            settings.roles.push((point, role));
+                        }
+                    };
+                    if ui.selectable_label(chosen.is_none(), t!("Auto")).clicked() {
+                        set(None);
+                    }
+                    for (role, name) in [(PanelRole::Face, t!("Face")), (PanelRole::Flap, t!("Flap")), (PanelRole::Tuck, t!("Tuck"))] {
+                        if ui.selectable_label(chosen == Some(role), name).clicked() {
+                            set(Some(role));
+                        }
+                    }
+                    if ui.selectable_label(matches!(chosen, Some(PanelRole::Glue { .. })), t!("Glue flap…")).on_hover_text(t!("Then click the panel it is glued to")).clicked() {
+                        self.glue_pick = true;
+                    }
+                });
+            });
+            ui.small(egui::RichText::new(t!("A tuck makes the panel it hangs from a lid that opens. Choose the glue flap and the panel it is glued to if the glue flap shows on the outside.")).color(theme::FAINT));
+            // 底。
+            if p == 0 {
+                ui.small(egui::RichText::new(t!("This panel is the base the box is built from.")).color(theme::MUTED));
+            } else if ui.button(t!("Build the box from this panel")).on_hover_text(t!("Makes this panel the base (for example, the bottom of a mailer box). The fold angles you set are cleared.")).clicked() {
+                settings.base = Some(point);
+                settings.folds.clear();
+                pick_after = Some(0);
+            }
+            // 折り線。
+            if let Some(fold) = report.folds.iter().find(|f| f.panel == p).cloned() {
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(t!("Fold of panel {}", fold.panel + 1)).strong());
+                let mut angle = fold.angle;
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(t!("Angle")).color(theme::MUTED));
+                    ui.add(egui::Slider::new(&mut angle, -180.0..=180.0).step_by(1.0).suffix("°"));
+                });
+                ui.horizontal(|ui| {
+                    if ui.small_button(if angle >= 0.0 { t!("Make it a mountain fold") } else { t!("Make it a valley fold") }).clicked() {
+                        angle = -angle;
+                    }
+                    if ui.add_enabled((angle - fold.guessed).abs() > 1e-3, egui::Button::new(t!("Guessed angle")).small()).on_hover_text(t!("{:.0}°", fold.guessed)).clicked() {
+                        angle = fold.guessed;
+                    }
+                });
+                // 同じ直線の上のほかの折り（長い折り線が、何枚ものパネルの境をまたぐとき）。
+                let same: Vec<FoldInfo> = report.folds.iter().filter(|f| f.panel != fold.panel && on_one_line(f, &fold)).cloned().collect();
+                let key = egui::Id::unique("fold-same-line");
+                let mut together = ui.ctx().data(|d| d.get_temp::<bool>(key)).unwrap_or(true);
+                if !same.is_empty() && ui.checkbox(&mut together, t!("Also the other folds on the same line ({})", same.len())).on_hover_text(t!("Panels along one long crease fold by the same angle")).changed() {
+                    ui.ctx().data_mut(|d| d.insert_temp(key, together));
+                }
+                if (angle - fold.angle).abs() > 1e-4 {
+                    let targets: Vec<&FoldInfo> = std::iter::once(&fold).chain(same.iter().filter(|_| together)).collect();
+                    for f in targets {
+                        if (angle - f.guessed).abs() < 1e-4 {
+                            settings.folds.remove(&f.panel);
+                        } else {
+                            settings.folds.insert(f.panel, angle);
+                        }
+                    }
+                }
+                ui.small(egui::RichText::new(t!("A positive angle folds toward the inside (valley), a negative one toward the outside (mountain).")).color(theme::FAINT));
+            }
         }
         ui.add_space(4.0);
         egui::CollapsingHeader::new(t!("All folds")).id_salt("all-folds").show(ui, |ui| {
@@ -392,20 +459,86 @@ impl App {
                 settings.folds.clear();
             }
         });
+        if (src.settings.base.is_some() || !src.settings.roles.is_empty()) && ui.button(t!("Put the base and roles back to the guess")).clicked() {
+            settings.base = None;
+            settings.roles.clear();
+            settings.folds.clear();
+            pick_after = Some(0);
+        }
         if settings != src.settings
             && let Some(key) = dieline::with_settings(self.dims.dieline, settings)
         {
+            // つまみを動かし続けている間は、元に戻すのを 1 回にまとめる。
+            let now = ui.input(|i| i.time);
+            let mark = egui::Id::unique("fold-edit-time");
+            if ui.ctx().data(|d| d.get_temp::<f64>(mark)).is_none_or(|t| now - t > 0.8) {
+                self.checkpoint();
+            }
+            ui.ctx().data_mut(|d| d.insert_temp(mark, now));
             self.dims.dieline = key;
+        }
+        if let Some(p) = pick_after {
+            self.fold_pick = Some(p);
         }
     }
 
-    /// 立体の上で押したパネルの折り線を選ぶ（型の画面で、読み込んだ型のときだけ）。
+    /// 立体の上で押したパネルを選ぶ（型の画面で、読み込んだ型のときだけ）。のりしろの貼る相手を選んでいるときは、それにする。
     pub(super) fn pick_fold(&mut self, panel: Option<usize>) {
         if self.dims.sides != IMPORTED {
             return;
         }
-        self.fold_pick = panel.filter(|&p| self.template.panels.get(p).is_some_and(|p| p.hinge.is_some()));
+        let panel = panel.filter(|&p| p < self.template.panels.len());
+        if self.glue_pick {
+            self.glue_pick = false;
+            if let (Some(tab), Some(target)) = (self.fold_pick, panel)
+                && tab != target
+                && let Some(src) = dieline::source(self.dims.dieline)
+            {
+                let (tab_outline, to) = (self.template.panels[tab].outline.clone(), panel_point(&self.template.panels[target].outline));
+                let mut settings = src.settings.clone();
+                settings.roles.retain(|(at, _)| !pakenoba_core::template::inside(&tab_outline, *at));
+                settings.roles.push((panel_point(&tab_outline), PanelRole::Glue { to }));
+                if let Some(key) = dieline::with_settings(self.dims.dieline, settings) {
+                    self.checkpoint();
+                    self.dims.dieline = key;
+                }
+            }
+            return;
+        }
+        self.fold_pick = panel;
     }
+}
+
+/// パネルの中にある点（重心が外なら、重心にいちばん近い中の点）。
+fn panel_point(outline: &[P2]) -> P2 {
+    let c = pakenoba_core::template::centroid(outline);
+    if pakenoba_core::template::inside(outline, c) {
+        return c;
+    }
+    let (lo, hi) = outline.iter().fold(([f32::MAX; 2], [f32::MIN; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]));
+    let mut best = c;
+    let mut best_d = f32::INFINITY;
+    for i in 1..40 {
+        for j in 1..40 {
+            let p = [lo[0] + (hi[0] - lo[0]) * i as f32 / 40.0, lo[1] + (hi[1] - lo[1]) * j as f32 / 40.0];
+            let d = (p[0] - c[0]).powi(2) + (p[1] - c[1]).powi(2);
+            if d < best_d && pakenoba_core::template::inside(outline, p) {
+                (best, best_d) = (p, d);
+            }
+        }
+    }
+    best
+}
+
+/// 2 本の折り線が、同じ直線の上にあるか（0.5 mm まで）。
+fn on_one_line(f: &FoldInfo, g: &FoldInfo) -> bool {
+    let d = [g.b[0] - g.a[0], g.b[1] - g.a[1]];
+    let l = (d[0] * d[0] + d[1] * d[1]).sqrt();
+    if l < 1e-6 {
+        return false;
+    }
+    let off = |p: P2| ((p[0] - g.a[0]) * d[1] - (p[1] - g.a[1]) * d[0]).abs() / l;
+    off(f.a) < 0.5 && off(f.b) < 0.5
 }
 
 /// 読み込みの欄のプレビュー: パネルを薄く塗り、線を種類の色で描く。
@@ -456,6 +589,43 @@ fn preview(painter: &egui::Painter, rect: egui::Rect, session: &DielineImport) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 立体の上で_のりしろの貼る相手を選べる() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spikes/dielines/pacxio/0215_dieline.dxf");
+        let mut app = App::new(&super::super::Initial::default());
+        app.decals.clear();
+        app.open_dieline(&path);
+        let session = app.dieline_import.take().unwrap();
+        app.use_dieline(session);
+        app.rebuild_if_needed();
+        let tab = app.template.panels.iter().position(|p| p.role == Role::GlueTab).expect("glue tab");
+        let (old_partner, target) = (app.template.glued[0].1, 0);
+        assert_ne!(old_partner, target);
+        app.fold_pick = Some(tab);
+        app.glue_pick = true;
+        app.pick_fold(Some(target));
+        assert!(!app.glue_pick);
+        app.rebuild_if_needed();
+        let src = dieline::source(app.dims.dieline).unwrap();
+        assert!(matches!(src.settings.roles.as_slice(), [(_, PanelRole::Glue { .. })]), "{:?}", src.settings.roles);
+        let (tab2, partner) = app.template.glued[0];
+        assert_eq!(app.template.panels[tab2].role, Role::GlueTab);
+        assert!(pakenoba_core::template::inside(&app.template.panels[partner].outline, panel_point(&app.template.panels[target].outline)));
+        // 1 回の Ctrl+Z で戻る。
+        app.undo();
+        assert!(dieline::source(app.dims.dieline).unwrap().settings.roles.is_empty());
+    }
+
+    #[test]
+    fn 同じ直線の上の折りと_パネルの中の点() {
+        let f = |a: P2, b: P2| FoldInfo { panel: 0, parent: 0, a, b, guessed: 90.0, angle: 90.0 };
+        assert!(on_one_line(&f([0.0, 10.0], [50.0, 10.0]), &f([60.0, 10.2], [100.0, 10.0])));
+        assert!(!on_one_line(&f([0.0, 10.0], [50.0, 10.0]), &f([0.0, 20.0], [50.0, 20.0])));
+        // L 字の形（重心が外）でも、中の点を返す。
+        let l = [[0.0, 0.0], [100.0, 0.0], [100.0, 10.0], [10.0, 10.0], [10.0, 100.0], [0.0, 100.0]];
+        assert!(pakenoba_core::template::inside(&l, panel_point(&l)));
+    }
 
     #[test]
     fn 版下から型にすると_絵柄も展開図の絵として敷ける() {

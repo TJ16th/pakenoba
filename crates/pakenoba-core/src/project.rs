@@ -1387,12 +1387,51 @@ struct DielineEntry {
     /// 角度を決めた折り線（動くパネルの番号と、度）。
     #[serde(rename = "fold", default, skip_serializing_if = "Vec::is_empty")]
     folds: Vec<FoldEntry>,
+    /// 底にするパネルの中の点（型紙の座標、mm）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    base: Option<[f64; 2]>,
+    /// 手で決めたパネルの役割（`face`、`flap`、`tuck`、`glue`）。
+    #[serde(rename = "role", default, skip_serializing_if = "Vec::is_empty")]
+    roles: Vec<RoleEntry>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct FoldEntry {
     panel: usize,
     angle: f64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct RoleEntry {
+    /// パネルの中の点（型紙の座標、mm）。
+    at: [f64; 2],
+    role: String,
+    /// のりしろの貼る相手のパネルの中の点。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    to: Option<[f64; 2]>,
+}
+
+impl RoleEntry {
+    fn of(&(at, role): &([f32; 2], crate::template::PanelRole)) -> RoleEntry {
+        let to = match role {
+            crate::template::PanelRole::Glue { to } => Some([tidy(to[0]), tidy(to[1])]),
+            _ => None,
+        };
+        RoleEntry { at: [tidy(at[0]), tidy(at[1])], role: role.key().to_owned(), to }
+    }
+
+    fn role(&self) -> Option<([f32; 2], crate::template::PanelRole)> {
+        use crate::template::PanelRole;
+        let p = |v: [f64; 2]| v.iter().all(|x| x.is_finite()).then(|| [v[0] as f32, v[1] as f32]);
+        let role = match self.role.as_str() {
+            "face" => PanelRole::Face,
+            "flap" => PanelRole::Flap,
+            "tuck" => PanelRole::Tuck,
+            "glue" => PanelRole::Glue { to: p(self.to?)? },
+            _ => return None,
+        };
+        Some((p(self.at)?, role))
+    }
 }
 
 impl DielineEntry {
@@ -1405,6 +1444,8 @@ impl DielineEntry {
             mirror: src.settings.mirror,
             lines: src.drawing.groups.iter().zip(&src.settings.kinds).map(|(g, k)| (g.name.clone(), k.key().to_owned())).collect(),
             folds: src.settings.folds.iter().map(|(&panel, &angle)| FoldEntry { panel, angle: tidy(angle) }).collect(),
+            base: src.settings.base.map(|b| [tidy(b[0]), tidy(b[1])]),
+            roles: src.settings.roles.iter().map(RoleEntry::of).collect(),
         }
     }
 }
@@ -2482,6 +2523,8 @@ fn from_v1<R: Read + Seek>(table: toml::Table, zip: &mut ZipArchive<R>) -> Resul
                 }
             }
             settings.folds = d.folds.iter().filter(|f| f.angle.is_finite()).map(|f| (f.panel, (f.angle as f32).clamp(-180.0, 180.0))).collect();
+            settings.base = d.base.filter(|b| b.iter().all(|x| x.is_finite())).map(|b| [b[0] as f32, b[1] as f32]);
+            settings.roles = d.roles.iter().filter_map(RoleEntry::role).collect();
             Kind::Imported(crate::dieline::register(&d.name, bytes, Some(settings)).map_err(Error::Broken)?)
         }
         ("ecma", _) => match entry.code.as_deref().and_then(crate::ecma::Code::parse) {
@@ -3096,7 +3139,9 @@ mod tests {
         let mut settings = crate::template::ImportSettings::guess(&drawing);
         settings.folds.insert(1, 120.0);
         settings.mirror = true;
-        let key = crate::dieline::register("box.dxf", bytes, Some(settings)).unwrap();
+        settings.base = Some([150.0, 50.0]);
+        settings.roles = vec![([50.0, 50.0], crate::template::PanelRole::Flap), ([150.0, 50.0], crate::template::PanelRole::Glue { to: [50.0, 50.0] })];
+        let key = crate::dieline::register("box.dxf", bytes, Some(settings.clone())).unwrap();
         let mut project = sample(Kind::TuckBox);
         project.decals.clear();
         project.shape.kind = Kind::Imported(key);
@@ -3107,6 +3152,11 @@ mod tests {
         let tpl = opened.project.shape.template();
         assert!((tpl.panels[1].hinge.as_ref().unwrap().angle - 120f32.to_radians()).abs() < 1e-5);
         assert_eq!(crate::dieline::source(key).unwrap().name, "box.dxf");
+        // 底と役割も、そのまま戻る。
+        let Kind::Imported(again) = opened.project.shape.kind else { panic!() };
+        let back = crate::dieline::source(again).unwrap();
+        assert_eq!(back.settings.base, settings.base);
+        assert_eq!(back.settings.roles, settings.roles);
     }
 
     #[test]
