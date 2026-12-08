@@ -159,6 +159,12 @@ pub(crate) struct DielinePreset {
     /// 手で決めたパネルの役割。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roles: Vec<RolePreset>,
+    /// 線 1 本ごとに手で決めた種類（ファイルの中の線の番号を文字にしたもの → 種類）。
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub paths: std::collections::BTreeMap<String, String>,
+    /// 切り線と折り線が重なるところを、折り線にする。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub crease_wins: bool,
 }
 
 /// 手で決めたパネルの役割（`face`、`flap`、`tuck`、`glue`）。

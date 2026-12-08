@@ -632,13 +632,13 @@ pub fn source(key: u64) -> Option<std::sync::Arc<Source>> {
     registry().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned()
 }
 
-/// 2 つの番号が、同じパネルの並びになるか（同じファイルで、線の分け方、単位、裏返しが同じ。折る角度は違ってよい）。
+/// 2 つの番号が、同じパネルの並びになるか（同じファイルで、線の分け方（手で直した線も）、単位、裏返しが同じ。折る角度は違ってよい）。
 pub fn same_layout(a: u64, b: u64) -> bool {
     if a == b {
         return true;
     }
     match (source(a), source(b)) {
-        (Some(x), Some(y)) => x.bytes == y.bytes && x.settings.kinds == y.settings.kinds && x.settings.unit_mm == y.settings.unit_mm && x.settings.mirror == y.settings.mirror,
+        (Some(x), Some(y)) => x.bytes == y.bytes && x.settings.kinds == y.settings.kinds && x.settings.unit_mm == y.settings.unit_mm && x.settings.mirror == y.settings.mirror && x.settings.paths == y.settings.paths && x.settings.crease_wins == y.settings.crease_wins,
         _ => false,
     }
 }

@@ -50,6 +50,8 @@ fn dieline_preset(key: u64) -> Option<DielinePreset> {
         folds: src.settings.folds.iter().map(|(p, a)| (p.to_string(), *a)).collect(),
         base: src.settings.base,
         roles: src.settings.roles.iter().map(super::settings::RolePreset::of).collect(),
+        paths: src.settings.paths.iter().map(|(i, k)| (i.to_string(), k.key().to_owned())).collect(),
+        crease_wins: src.settings.crease_wins,
     })
 }
 
@@ -69,6 +71,8 @@ fn load_dieline(preset: &DielinePreset, folder: &std::path::Path) -> Result<u64,
     settings.folds = preset.folds.iter().filter_map(|(p, a)| Some((p.parse().ok()?, *a))).collect();
     settings.base = preset.base;
     settings.roles = preset.roles.iter().filter_map(super::settings::RolePreset::role).collect();
+    settings.paths = preset.paths.iter().filter_map(|(i, k)| Some((i.parse().ok().filter(|&i: &usize| i < drawing.paths.len())?, dieline::LineKind::from_key(k)?))).collect();
+    settings.crease_wins = preset.crease_wins;
     dieline::register(&preset.name, bytes, Some(settings))
 }
 

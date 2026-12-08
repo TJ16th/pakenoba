@@ -1393,6 +1393,18 @@ struct DielineEntry {
     /// 手で決めたパネルの役割（`face`、`flap`、`tuck`、`glue`）。
     #[serde(rename = "role", default, skip_serializing_if = "Vec::is_empty")]
     roles: Vec<RoleEntry>,
+    /// 線 1 本ごとに手で決めた種類（ファイルの中の線の番号と、種類）。
+    #[serde(rename = "path", default, skip_serializing_if = "Vec::is_empty")]
+    paths: Vec<PathEntry>,
+    /// 切り線と折り線が重なるところを、折り線にする。
+    #[serde(default, skip_serializing_if = "is_false")]
+    crease_wins: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PathEntry {
+    index: usize,
+    kind: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1446,6 +1458,8 @@ impl DielineEntry {
             folds: src.settings.folds.iter().map(|(&panel, &angle)| FoldEntry { panel, angle: tidy(angle) }).collect(),
             base: src.settings.base.map(|b| [tidy(b[0]), tidy(b[1])]),
             roles: src.settings.roles.iter().map(RoleEntry::of).collect(),
+            paths: src.settings.paths.iter().map(|(&index, k)| PathEntry { index, kind: k.key().to_owned() }).collect(),
+            crease_wins: src.settings.crease_wins,
         }
     }
 }
@@ -2525,6 +2539,8 @@ fn from_v1<R: Read + Seek>(table: toml::Table, zip: &mut ZipArchive<R>) -> Resul
             settings.folds = d.folds.iter().filter(|f| f.angle.is_finite()).map(|f| (f.panel, (f.angle as f32).clamp(-180.0, 180.0))).collect();
             settings.base = d.base.filter(|b| b.iter().all(|x| x.is_finite())).map(|b| [b[0] as f32, b[1] as f32]);
             settings.roles = d.roles.iter().filter_map(RoleEntry::role).collect();
+            settings.paths = d.paths.iter().filter(|p| p.index < drawing.paths.len()).filter_map(|p| Some((p.index, crate::dieline::LineKind::from_key(&p.kind)?))).collect();
+            settings.crease_wins = d.crease_wins;
             Kind::Imported(crate::dieline::register(&d.name, bytes, Some(settings)).map_err(Error::Broken)?)
         }
         ("ecma", _) => match entry.code.as_deref().and_then(crate::ecma::Code::parse) {
@@ -3141,6 +3157,8 @@ mod tests {
         settings.mirror = true;
         settings.base = Some([150.0, 50.0]);
         settings.roles = vec![([50.0, 50.0], crate::template::PanelRole::Flap), ([150.0, 50.0], crate::template::PanelRole::Glue { to: [50.0, 50.0] })];
+        settings.paths.insert(0, crate::dieline::LineKind::Cut);
+        settings.crease_wins = true;
         let key = crate::dieline::register("box.dxf", bytes, Some(settings.clone())).unwrap();
         let mut project = sample(Kind::TuckBox);
         project.decals.clear();
@@ -3157,6 +3175,8 @@ mod tests {
         let back = crate::dieline::source(again).unwrap();
         assert_eq!(back.settings.base, settings.base);
         assert_eq!(back.settings.roles, settings.roles);
+        assert_eq!(back.settings.paths, settings.paths);
+        assert!(back.settings.crease_wins);
     }
 
     #[test]

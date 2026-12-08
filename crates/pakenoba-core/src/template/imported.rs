@@ -34,6 +34,10 @@ pub struct ImportSettings {
     pub base: Option<P2>,
     /// 手で決めたパネルの役割（パネルの中の点と、役割）。点はパネルの番号が変わっても同じパネルを指す。
     pub roles: Vec<(P2, PanelRole)>,
+    /// 線 1 本ごとに手で決めた種類（キーは `Drawing::paths` の番号）。まとまりの種類より先に効く。
+    pub paths: BTreeMap<usize, LineKind>,
+    /// 切り線と折り線が重なるところを、折り線にする（決めなければ、切り線）。
+    pub crease_wins: bool,
 }
 
 /// 手で決めるパネルの役割。
@@ -64,7 +68,7 @@ impl PanelRole {
 impl ImportSettings {
     /// ファイルから当てた、はじめの設定。
     pub fn guess(drawing: &Drawing) -> ImportSettings {
-        ImportSettings { kinds: drawing.groups.iter().map(|g| g.guess).collect(), unit_mm: drawing.guess_unit_mm(), mirror: false, folds: BTreeMap::new(), base: None, roles: Vec::new() }
+        ImportSettings { kinds: drawing.groups.iter().map(|g| g.guess).collect(), unit_mm: drawing.guess_unit_mm(), mirror: false, folds: BTreeMap::new(), base: None, roles: Vec::new(), paths: BTreeMap::new(), crease_wins: false }
     }
 }
 
@@ -94,6 +98,8 @@ pub struct ImportReport {
     pub size: P2,
     /// のりしろと貼る相手を見つけたか。
     pub glued: bool,
+    /// 切り線と折り線が重なっていたところ（型紙の座標、mm）。
+    pub overlaps: Vec<(P2, P2)>,
 }
 
 /// フタを開けたときに戻る角度と、小さいフラップが開く角度（組み込みの差し込み箱と同じ）。
@@ -275,10 +281,12 @@ struct Net {
     points: Vec<P2>,
     /// 辺（点の番号の組。小さい方が先）と、その種類。
     edges: BTreeMap<(usize, usize), LineKind>,
+    /// 切り線と折り線が重なっていた辺。
+    overlaps: Vec<(usize, usize)>,
 }
 
 /// 切り線と折り線から、網を作る。端をつなぎ、交わる所とＴ字の所で分け、行き止まりを除く。
-fn build_net(segments: &[(P2, P2, LineKind)]) -> Net {
+fn build_net(segments: &[(P2, P2, LineKind)], crease_wins: bool) -> Net {
     // 交わる所と、ほかの線の端が乗る所で、線分を分ける。
     let mut cuts: Vec<Vec<f32>> = vec![vec![0.0, 1.0]; segments.len()];
     let boxes: Vec<(P2, P2)> = segments.iter().map(|(p, q, _)| ([p[0].min(q[0]) - SNAP, p[1].min(q[1]) - SNAP], [p[0].max(q[0]) + SNAP, p[1].max(q[1]) + SNAP])).collect();
@@ -307,6 +315,7 @@ fn build_net(segments: &[(P2, P2, LineKind)]) -> Net {
     }
     let mut ids = Points::new();
     let mut edges: BTreeMap<(usize, usize), LineKind> = BTreeMap::new();
+    let mut overlaps: std::collections::BTreeSet<(usize, usize)> = std::collections::BTreeSet::new();
     for (i, (p, q, kind)) in segments.iter().enumerate() {
         let mut at = std::mem::take(&mut cuts[i]);
         at.sort_by(f32::total_cmp);
@@ -316,10 +325,11 @@ fn build_net(segments: &[(P2, P2, LineKind)]) -> Net {
             let id = ids.id(point);
             if id != prev {
                 let key = (prev.min(id), prev.max(id));
-                // 切り線と折り線が重なっていれば、切り線。
+                // 切り線と折り線が重なっていれば、切り線（決めていれば、折り線）。
                 let entry = edges.entry(key).or_insert(*kind);
-                if *kind == LineKind::Cut {
-                    *entry = LineKind::Cut;
+                if *entry != *kind {
+                    overlaps.insert(key);
+                    *entry = if crease_wins { LineKind::Crease } else { LineKind::Cut };
                 }
             }
             prev = id;
@@ -338,7 +348,8 @@ fn build_net(segments: &[(P2, P2, LineKind)]) -> Net {
             break;
         }
     }
-    Net { points: ids.list, edges }
+    let overlaps = overlaps.into_iter().filter(|k| edges.contains_key(k)).collect();
+    Net { points: ids.list, edges, overlaps }
 }
 
 /// 向きのある辺（点の番号の組）から、その左側の区画の番号へ。
@@ -418,13 +429,13 @@ impl Template {
             let x = if settings.mirror { bmax[0] - p[0] } else { p[0] - bmin[0] };
             [x * unit, (p[1] - bmin[1]) * unit]
         };
-        let kind_of = |group: usize| settings.kinds.get(group).copied().unwrap_or(LineKind::Ignore);
+        let kind_of = |index: usize, group: usize| settings.paths.get(&index).or(settings.kinds.get(group)).copied().unwrap_or(LineKind::Ignore);
 
         // 書き出す線（そのまま）。
         let mut drawn = DrawnLines::default();
         let mut segments: Vec<(P2, P2, LineKind)> = Vec::new();
-        for path in &drawing.paths {
-            let kind = kind_of(path.group);
+        for (index, path) in drawing.paths.iter().enumerate() {
+            let kind = kind_of(index, path.group);
             for pair in path.points.windows(2) {
                 let (a, b) = (place(pair[0]), place(pair[1]));
                 if len(sub(a, b)) < 1e-4 {
@@ -445,7 +456,7 @@ impl Template {
             return Err(t!("No cut lines were found. Choose which lines are cut lines.").to_owned());
         }
 
-        let net = build_net(&segments);
+        let net = build_net(&segments, settings.crease_wins);
         let (rings, owner) = faces(&net);
         if rings.is_empty() {
             return Err(t!("The cut lines do not close into a shape. Check that the outline has no gaps.").to_owned());
@@ -490,7 +501,9 @@ impl Template {
         let panel_at = |p: P2| -> Option<usize> {
             (0..outlines.len()).find(|&i| super::inside(&outlines[i], p)).or_else(|| (0..outlines.len()).min_by(|&a, &b| len(sub(centroid(&outlines[a]), p)).total_cmp(&len(sub(centroid(&outlines[b]), p)))))
         };
-        let root = root.map(place).or(settings.base).and_then(panel_at).unwrap_or(largest);
+        // 底を決めたときは、組み上がるにつれて全体を倒し、そのパネルが下（外側が下向き）になるようにする。
+        let based = root.is_none() && settings.base.and_then(&panel_at).is_some();
+        let root = root.map(place).or(settings.base).and_then(&panel_at).unwrap_or(largest);
         let mut parent: Vec<Option<(usize, usize)>> = vec![None; outlines.len()];
         let mut reached = vec![false; outlines.len()];
         reached[root] = true;
@@ -718,15 +731,15 @@ impl Template {
         let depth = chain.get(1).filter(|&&c| Some(c) != tab).and_then(|&c| wall_dir.map(|d| extent(c, d))).unwrap_or(0.0);
         let center = centroid(&panels[0].outline);
         let glued: Vec<(usize, usize)> = tab.zip(partner).map(|(a, b)| (index_of[&a], index_of[&b])).into_iter().collect();
-        let report = ImportReport { panels: panels.len(), folds, dropped, curved, size: [max[0] - min[0], max[1] - min[1]], glued: !glued.is_empty() };
+        let report = ImportReport { panels: panels.len(), folds, dropped, curved, size: [max[0] - min[0], max[1] - min[1]], glued: !glued.is_empty(), overlaps: net.overlaps.iter().map(|&(a, b)| (net.points[a], net.points[b])).collect() };
         let template = Template {
             panels,
             thickness: t,
             min,
             max,
             world: upright_world(center, depth, t),
-            tilt: 0.0,
-            tilt_window: (0.0, 0.5),
+            tilt: if based { std::f32::consts::FRAC_PI_2 } else { 0.0 },
+            tilt_window: if based { (0.0, 1.0) } else { (0.0, 0.5) },
             marks: Vec::new(),
             holes: Vec::new(),
             open_angle: 0.0,
@@ -851,6 +864,45 @@ mod tests {
         let (tpl, _) = Template::imported(&drawing, &settings, 0.5).unwrap();
         assert!(super::super::inside(&tpl.panels[0].outline, at(45.0, 75.0)));
         assert!(tpl.panels[0].hinge.is_none());
+        // 組み上がると、底のパネルがいちばん下にあり、外側が下を向く。
+        let world = tpl.world_at(1.0);
+        let lowest = tpl.panels.iter().flat_map(|p| p.outline.iter()).map(|&q| world.point([q[0], q[1], 0.0])[1]).fold(f32::INFINITY, f32::min);
+        let c = super::super::centroid(&tpl.panels[0].outline);
+        assert!(world.point([c[0], c[1], 0.0])[1] < lowest + 1.0);
+        let n = world.vector([0.0, 0.0, -1.0]);
+        assert!(n[1] < -0.99, "{n:?}");
+    }
+
+    #[test]
+    fn 線を一本ずつ直せて_重なりは折り線にもできる() {
+        // 2 つの四角を別々の切り線で描き、間に折り線を重ねた図。右上に、関係ない切り線が 1 本ある。
+        let rect = |x: f32| format!("0\nLWPOLYLINE\n8\nCUT\n70\n1\n10\n{x}\n20\n0\n10\n{}\n20\n0\n10\n{}\n20\n100\n10\n{x}\n20\n100\n", x + 100.0, x + 100.0);
+        let dxf = format!(
+            "0\nSECTION\n2\nENTITIES\n{}{}0\nLINE\n8\nCREASE\n10\n100\n20\n0\n11\n100\n21\n100\n0\nLINE\n8\nCUT\n10\n150\n20\n50\n11\n150\n21\n100\n0\nENDSEC\n0\nEOF\n",
+            rect(0.0),
+            rect(100.0)
+        );
+        let drawing = crate::dieline::read_dxf(dxf.as_bytes()).unwrap();
+        assert_eq!(drawing.paths.len(), 4);
+        let mut settings = ImportSettings::guess(&drawing);
+        // そのままでは重なりは切り線になり、つながらない。
+        let (_, report) = Template::imported(&drawing, &settings, 0.5).unwrap();
+        assert_eq!(report.overlaps.len(), 1);
+        assert!(report.folds.is_empty());
+        // 重なりを折り線にすると、2 枚が折り線でつながる。
+        settings.crease_wins = true;
+        let (tpl, report) = Template::imported(&drawing, &settings, 0.5).unwrap();
+        assert_eq!(report.folds.len(), 1);
+        assert_eq!(tpl.panels.len(), 2);
+        // 関係ない線は、その 1 本だけ使わないことにできる（同じまとまりのほかの線はそのまま）。
+        let stray = drawing.paths.iter().position(|p| p.points.len() == 2 && p.points[0][0] == 150.0).unwrap();
+        settings.paths.insert(stray, LineKind::Ignore);
+        let (tpl, _) = Template::imported(&drawing, &settings, 0.5).unwrap();
+        assert_eq!(tpl.drawn.as_ref().unwrap().cuts.len(), 8);
+        // 1 本だけ折り線にもできる。
+        settings.paths.insert(stray, LineKind::Crease);
+        let (tpl, _) = Template::imported(&drawing, &settings, 0.5).unwrap();
+        assert_eq!(tpl.drawn.as_ref().unwrap().folds.len(), 2);
     }
 
     #[test]

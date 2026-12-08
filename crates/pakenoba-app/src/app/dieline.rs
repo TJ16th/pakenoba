@@ -13,6 +13,8 @@ use pakenoba_i18n::t;
 
 use super::{App, Dims, IMPORTED, theme};
 
+mod lines;
+
 /// 読み込みの欄の中身。
 pub(super) struct DielineImport {
     name: String,
@@ -25,6 +27,8 @@ pub(super) struct DielineImport {
     editing: bool,
     /// 印刷用の版下から読んだとき、その版下（絵柄を展開図の絵として敷くのに使う）。
     print: Option<PrintArt>,
+    /// 線を 1 本ずつ直す画面を開いているとき、その状態。
+    lines: Option<lines::Editor>,
 }
 
 /// 印刷用の版下の、絵柄を敷くための元。
@@ -51,7 +55,7 @@ const PRINT_DPI: f32 = 300.0;
 impl DielineImport {
     fn new(name: String, bytes: Arc<Vec<u8>>, drawing: Drawing, settings: ImportSettings, editing: bool) -> DielineImport {
         let built = Template::imported(&drawing, &settings, 0.3);
-        DielineImport { name, bytes, drawing, settings, built, editing, print: None }
+        DielineImport { name, bytes, drawing, settings, built, editing, print: None, lines: None }
     }
 
     fn rebuild(&mut self) {
@@ -151,6 +155,12 @@ impl App {
     /// 読み込みの欄。
     pub(super) fn dieline_window(&mut self, ctx: &egui::Context) {
         let Some(mut session) = self.dieline_import.take() else { return };
+        // 線を 1 本ずつ直す画面を開いていれば、そちらだけを出す。
+        if session.lines.is_some() {
+            lines::show(ctx, &mut session);
+            self.dieline_import = Some(session);
+            return;
+        }
         let ready = session.built.is_ok();
         let accept = if session.editing { t!("Apply") } else { t!("Use this dieline") };
         let buttons = [super::dialog::Button::accept(accept, ready), super::dialog::Button::cancel(t!("Cancel"))];
@@ -218,10 +228,20 @@ impl App {
                 ui.add_space(12.0);
                 // 右: プレビューと、結果。
                 ui.vertical(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(egui::vec2(420.0, 300.0), egui::Sense::hover());
+                    let (rect, response) = ui.allocate_exact_size(egui::vec2(420.0, 300.0), egui::Sense::click());
                     let painter = ui.painter().with_clip_rect(rect);
                     painter.rect_filled(rect, 4.0, theme::SUNKEN);
                     preview(&painter, rect.shrink(12.0), &session);
+                    let open = response.on_hover_text(t!("Click to fix the lines one by one")).on_hover_cursor(egui::CursorIcon::ZoomIn).clicked();
+                    ui.horizontal(|ui| {
+                        if open | ui.button(t!("Fix the lines one by one…")).on_hover_text(t!("Open a large view where you can click each line and make it a cut line, a crease, a perforation, or not used.")).clicked() {
+                            session.lines = Some(lines::Editor::new(&session));
+                        }
+                        let manual = session.settings.paths.len();
+                        if manual > 0 {
+                            ui.small(egui::RichText::new(t!("{} line(s) set by hand", manual)).color(theme::MUTED));
+                        }
+                    });
                     match &session.built {
                         Ok((_, report)) => {
                             ui.label(t!("{} panels, {} folds. Flat size {:.0} × {:.0} mm.", report.panels, report.folds.len(), report.size[0], report.size[1]));
@@ -230,6 +250,10 @@ impl App {
                             }
                             if report.curved > 0 {
                                 ui.small(egui::RichText::new(t!("{} curved fold(s) cannot be folded yet; those panels stay flat or are left out.", report.curved)).color(theme::WARN));
+                            }
+                            if !report.overlaps.is_empty() {
+                                let which = if session.settings.crease_wins { t!("made crease lines") } else { t!("made cut lines") };
+                                ui.small(egui::RichText::new(t!("Cut and crease lines overlap in {} place(s) ({which}). You can choose in the line view.", report.overlaps.len())).color(theme::WARN));
                             }
                             if !report.glued {
                                 ui.small(egui::RichText::new(t!("No glue flap was found. Fold angles start at 90°; you can change them afterwards.")).color(theme::MUTED));
@@ -560,6 +584,19 @@ fn preview(painter: &egui::Painter, rect: egui::Rect, session: &DielineImport) {
         [x * unit, (p[1] - min[1]) * unit]
     };
     if let Ok((tpl, _)) = &session.built {
+        paint_panels(painter, tpl, &to_screen);
+    }
+    for (i, path) in session.drawing.paths.iter().enumerate() {
+        let kind = session.path_kind(i);
+        let points: Vec<egui::Pos2> = path.points.iter().map(|&p| to_screen(place(p))).collect();
+        let width = if kind == LineKind::Ignore { 0.8 } else { 1.2 };
+        painter.add(egui::Shape::line(points, egui::Stroke::new(width, kind_color(kind))));
+    }
+}
+
+/// 型紙のパネルを薄く塗る。
+fn paint_panels(painter: &egui::Painter, tpl: &Template, to_screen: &dyn Fn([f32; 2]) -> egui::Pos2) {
+    {
         // 細い三角形の縁をなめらかにすると、とがった角から線が飛び出すので、なめらかにしない網で塗る。
         let mut mesh = egui::Mesh::default();
         for panel in &tpl.panels {
@@ -577,12 +614,6 @@ fn preview(painter: &egui::Painter, rect: egui::Rect, session: &DielineImport) {
             }
         }
         painter.add(egui::Shape::mesh(mesh));
-    }
-    for path in &session.drawing.paths {
-        let kind = session.settings.kinds.get(path.group).copied().unwrap_or(LineKind::Ignore);
-        let points: Vec<egui::Pos2> = path.points.iter().map(|&p| to_screen(place(p))).collect();
-        let width = if kind == LineKind::Ignore { 0.8 } else { 1.2 };
-        painter.add(egui::Shape::line(points, egui::Stroke::new(width, kind_color(kind))));
     }
 }
 

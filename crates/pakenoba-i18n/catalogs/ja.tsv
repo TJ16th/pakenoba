@@ -2141,3 +2141,30 @@ blend	Color	カラー
 	Then click the panel it is glued to	続けて、貼る相手の面をクリックします
 	This panel is the base the box is built from.	この面を土台にして組み立てています。
 	Tuck	差し込み
+# pakenoba-app/src/app/dieline/lines.rs
+	Use these lines	この線で決める
+	Clear all hand settings	手で直したのを全部やめる
+	Click a line to select it (Shift adds). Drag around lines to select them. Scroll to zoom, drag with the right button to move.	線をクリックで選びます（Shift で足す）。ドラッグで囲むと、中の線を選びます。ホイールで拡大、右ボタンのドラッグで動かします。
+	Click to fix the lines one by one	クリックで、線を 1 本ずつ直す画面を開きます
+	Cut and crease lines overlap in {} place(s) ({which}). You can choose in the line view.	切り線と折り線が {} か所で重なっています（{which}）。線を直す画面で決められます。
+	Fit	全体
+	Fix the lines one by one: {}	線を 1 本ずつ直す: {}
+	Fix the lines one by one…	線を 1 本ずつ直す…
+	Key: {key}	キー: {key}
+	Make them crease lines	折り線にする
+	Make them cut lines	切り線にする
+	None.	ありません。
+	Open a large view where you can click each line and make it a cut line, a crease, a perforation, or not used.	大きな画面で線を 1 本ずつクリックして、切り線、折り線、ミシン目、使わない線に決められます。
+	Show lines that are not used	使わない線も見せる
+	Show the whole dieline	型の全体を見せます
+	Use the kind of the line's group again. Key: A	線のまとまり（レイヤー）の種類に戻します。キー: A
+	Use this when a panel is drawn as its own closed cut shape over a crease, for example a glue flap.	のりしろなどの面が、折り線の上に重ねた閉じた切り線で描いてあるときに使います。
+	Where cut and crease lines overlap	切り線と折り線が重なるところ
+	from its group	まとまりのまま
+	made crease lines	折り線にしています
+	made cut lines	切り線にしています
+	set by hand	手で決めた
+	{} line(s) selected	選んだ線: {} 本
+	{} line(s) set by hand	手で直した線: {} 本
+	{} place(s), shown in yellow.	{} か所（黄色で示しています）。
+	Back to automatic	自動に戻す
