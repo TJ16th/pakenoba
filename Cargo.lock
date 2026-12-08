@@ -3727,7 +3727,7 @@ dependencies = [
 
 [[package]]
 name = "pakenoba-app"
-version = "0.3.1-beta.1"
+version = "0.3.1-beta.2"
 dependencies = [
  "bytemuck",
  "chrono",
@@ -3771,7 +3771,7 @@ dependencies = [
 
 [[package]]
 name = "pakenoba-core"
-version = "0.3.1-beta.1"
+version = "0.3.1-beta.2"
 dependencies = [
  "bytemuck",
  "pakenoba-i18n",
@@ -3785,7 +3785,7 @@ dependencies = [
 
 [[package]]
 name = "pakenoba-i18n"
-version = "0.3.1-beta.1"
+version = "0.3.1-beta.2"
 dependencies = [
  "pakenoba-i18n-macros",
  "sys-locale",
@@ -3793,7 +3793,7 @@ dependencies = [
 
 [[package]]
 name = "pakenoba-i18n-macros"
-version = "0.3.1-beta.1"
+version = "0.3.1-beta.2"
 
 [[package]]
 name = "parking_lot"
